@@ -1,0 +1,169 @@
+[
+    {
+        "text": "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG",
+        "duration_sec": 27.12,
+        "wpm": 19.03,
+        "accuracy": 86.96,
+        "errors": 3,
+        "error_map": {
+            "X": {
+                "W": 1,
+                "N": 1
+            },
+            "L": {
+                "Space": 1
+            }
+        },
+        "timestamp": "2026-08-03 09:27:08"
+    },
+    {
+        "text": "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG",
+        "duration_sec": 1041.55,
+        "wpm": 0.5,
+        "accuracy": 72.0,
+        "errors": 7,
+        "error_map": {
+            "Q": {
+                "H": 1,
+                "G": 1,
+                "F": 1,
+                "D": 1,
+                "S": 1,
+                "Backspace": 2
+            }
+        },
+        "timestamp": "2026-08-03 10:58:24"
+    },
+    {
+        "text": "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG",
+        "duration_sec": 21.82,
+        "wpm": 23.65,
+        "accuracy": 95.45,
+        "errors": 1,
+        "error_map": {
+            "X": {
+                "W": 1
+            }
+        },
+        "timestamp": "2026-08-23 10:23:44"
+    },
+    {
+        "text": "SALLY SELLS SEASHELLS BY THE SEASHORE",
+        "duration_sec": 24.82,
+        "wpm": 17.89,
+        "accuracy": 94.74,
+        "errors": 1,
+        "error_map": {
+            "S": {
+                "Space": 1
+            }
+        },
+        "timestamp": "2026-08-23 10:24:18"
+    },
+    {
+        "text": "SALLY SELLS SEASHELLS BY THE SEASHORE",
+        "duration_sec": 14.7,
+        "wpm": 30.19,
+        "accuracy": 94.74,
+        "errors": 1,
+        "error_map": {
+            "S": {
+                "E": 1
+            }
+        },
+        "timestamp": "2026-09-14 09:55:46"
+    },
+    {
+        "text": "[typing test session]",
+        "duration_sec": 30.0,
+        "wpm": 35.2,
+        "accuracy": 100.0,
+        "errors": 0,
+        "error_map": {},
+        "timestamp": "2026-09-14 18:50:52"
+    },
+    {
+        "test_category": "time",
+        "target_val": 15,
+        "duration_sec": 15.0,
+        "wpm": 23.2,
+        "accuracy": 100.0,
+        "errors": 2,
+        "error_map": {
+            "a": {
+                "e": 1
+            },
+            "h": {
+                "a": 1
+            }
+        },
+        "timestamp": "2026-09-14 20:19:57"
+    },
+    {
+        "test_category": "words",
+        "target_val": 25,
+        "duration_sec": 137.91,
+        "wpm": 10.27,
+        "accuracy": 100.0,
+        "errors": 28,
+        "error_map": {
+            "c": {
+                "o": 1
+            },
+            "o": {
+                "k": 1,
+                "w": 1,
+                "p": 1,
+                "a": 1,
+                "i": 1
+            },
+            "p": {
+                "d": 1,
+                "o": 1
+            },
+            "l": {
+                "o": 1
+            },
+            "a": {
+                "e": 1,
+                "r": 1
+            },
+            "y": {
+                "s": 1
+            },
+            "g": {
+                "t": 1,
+                "n": 1
+            },
+            "e": {
+                "h": 1,
+                "s": 1,
+                "o": 1
+            },
+            "n": {
+                "i": 1,
+                "r": 1
+            },
+            "h": {
+                "o": 1
+            },
+            "t": {
+                "k": 1
+            },
+            "r": {
+                "o": 1,
+                "e": 3
+            },
+            "b": {
+                "n": 1
+            },
+            "v": {
+                "e": 1
+            },
+            "[overflow]": {
+                "n": 1
+            }
+        },
+        "timestamp": "2026-09-14 21:06:34"
+    }
+]
