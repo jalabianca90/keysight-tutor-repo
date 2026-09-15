@@ -331,9 +331,17 @@ def _handle_test_pause_keys(event, engine, renderer, pause_selected_idx_ref, pau
         pause_selected_idx_ref[0] = (pause_selected_idx_ref[0] - 1) % num_items
     elif event.key in (pygame.K_DOWN, pygame.K_s):
         pause_selected_idx_ref[0] = (pause_selected_idx_ref[0] + 1) % num_items
-    elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+    elif event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_SPACE, pygame.K_RETURN):
+        # Allow left/right (and space/enter) to change the currently-selected setting.
+        # For setting items (0-4) treat space as left, return as right; arrow keys behave naturally.
         idx = pause_selected_idx_ref[0]
+        if event.key == pygame.K_RIGHT or event.key == pygame.K_RETURN:
+            dir = 1
+        else:
+            dir = -1
+
         if idx == 0:
+            # Toggle category regardless of direction
             engine.test_category = TestCategory.WORDS if engine.test_category == TestCategory.TIME else TestCategory.TIME
             engine.reset()
             reset_renderer_anims(renderer)
@@ -341,36 +349,42 @@ def _handle_test_pause_keys(event, engine, renderer, pause_selected_idx_ref, pau
             if engine.test_category == TestCategory.TIME:
                 durations = [15, 30, 60]
                 ci = durations.index(engine.duration_sec) if engine.duration_sec in durations else 0
-                engine.duration_sec = durations[(ci + 1) % len(durations)]
+                engine.duration_sec = durations[(ci + dir) % len(durations)]
             else:
                 counts = [10, 25, 50, 100]
                 ci = counts.index(engine.word_count_target) if engine.word_count_target in counts else 0
-                engine.word_count_target = counts[(ci + 1) % len(counts)]
+                engine.word_count_target = counts[(ci + dir) % len(counts)]
             engine.reset()
             reset_renderer_anims(renderer)
         elif idx == 2:
             modes = [InputMode.MODE_B, InputMode.MODE_A, InputMode.MODE_C]
             ci = modes.index(engine.input_mode)
-            engine.input_mode = modes[(ci + 1) % len(modes)]
+            engine.input_mode = modes[(ci + dir) % len(modes)]
             engine.reset()
             reset_renderer_anims(renderer)
         elif idx == 3:
+            # Punctuation is a toggle; direction flips it
             engine.use_punctuation = not engine.use_punctuation
             engine.reset()
             reset_renderer_anims(renderer)
         elif idx == 4:
+            # Numbers is a toggle; direction flips it
             engine.use_numbers = not engine.use_numbers
             engine.reset()
             reset_renderer_anims(renderer)
         elif idx == 5:  # Resume
-            pause_open_ref[0] = False
+            # For action items, space/enter/return should still act as selection (resume)
+            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                pause_open_ref[0] = False
         elif idx == 6:  # Restart
-            engine.reset()
-            reset_renderer_anims(renderer)
-            pause_open_ref[0] = False
+            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                engine.reset()
+                reset_renderer_anims(renderer)
+                pause_open_ref[0] = False
         elif idx == 7:  # Main Menu
-            pause_open_ref[0] = False
-            app_screen_ref[0] = AppScreenState.HOME_MENU
+            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                pause_open_ref[0] = False
+                app_screen_ref[0] = AppScreenState.HOME_MENU
 
 
 def _handle_practice_pause_keys(event, engine, renderer, keyboard_view,
@@ -383,32 +397,40 @@ def _handle_practice_pause_keys(event, engine, renderer, keyboard_view,
         pause_selected_idx_ref[0] = (pause_selected_idx_ref[0] - 1) % num_items
     elif event.key in (pygame.K_DOWN, pygame.K_s):
         pause_selected_idx_ref[0] = (pause_selected_idx_ref[0] + 1) % num_items
-    elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+    elif event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_SPACE, pygame.K_RETURN):
+        # Allow left/right (and space/enter) to change the currently-selected setting in practice pause
         idx = pause_selected_idx_ref[0]
+        if event.key == pygame.K_RIGHT or event.key == pygame.K_RETURN:
+            dir = 1
+        else:
+            dir = -1
         if idx == 0:  # Word Count
             counts = [10, 25, 50, 100]
             ci = counts.index(engine.word_count_target) if engine.word_count_target in counts else 0
-            engine.word_count_target = counts[(ci + 1) % len(counts)]
+            engine.word_count_target = counts[(ci + dir) % len(counts)]
             engine.reset()
             reset_renderer_anims(renderer)
             keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
         elif idx == 1:  # Input Mode
             modes = [InputMode.MODE_B, InputMode.MODE_A, InputMode.MODE_C]
             ci = modes.index(engine.input_mode)
-            engine.input_mode = modes[(ci + 1) % len(modes)]
+            engine.input_mode = modes[(ci + dir) % len(modes)]
             engine.reset()
             reset_renderer_anims(renderer)
             keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
         elif idx == 2:  # Resume
-            pause_open_ref[0] = False
+            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                pause_open_ref[0] = False
         elif idx == 3:  # Restart
-            engine.reset()
-            reset_renderer_anims(renderer)
-            keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
-            pause_open_ref[0] = False
+            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                engine.reset()
+                reset_renderer_anims(renderer)
+                keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
+                pause_open_ref[0] = False
         elif idx == 4:  # Main Menu
-            pause_open_ref[0] = False
-            app_screen_ref[0] = AppScreenState.HOME_MENU
+            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                pause_open_ref[0] = False
+                app_screen_ref[0] = AppScreenState.HOME_MENU
 
 
 if __name__ == "__main__":

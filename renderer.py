@@ -200,7 +200,7 @@ class Renderer:
             self.screen.blit(sub_surf, (card_x + 20, row_y + 30))
 
         # Footer hint
-        hint = "↑ / ↓  navigate    |    enter / space  select"
+        hint = "↑ / ↓  navigate    |    [space] / [enter]  select"
         hint_surf = self.font_mgr.font_nav.render(hint, True, COLOR_FUTURE)
         self.screen.blit(hint_surf, hint_surf.get_rect(center=(center_x, sh - 38)))
 
@@ -523,12 +523,12 @@ class Renderer:
                     self.screen.blit(opt_surf, (opt_x, row_y + 11))
                     opt_x -= 14
             elif label in ("Resume Test", "Restart Test", "Main Menu"):
-                act_surf = self.font_mgr.font_nav.render("enter / space", True, COLOR_ACCENT if is_sel else COLOR_FUTURE)
+                act_surf = self.font_mgr.font_nav.render("[space] / [enter]", True, COLOR_ACCENT if is_sel else COLOR_FUTURE)
                 self.screen.blit(act_surf, (card_x + card_w - 32 - act_surf.get_width(), row_y + 11))
 
         # Hint bar
         hint_surf = self.font_mgr.font_nav.render(
-            "↑/↓: navigate  •  enter/space: select  •  esc: resume", True, COLOR_FUTURE)
+            "↑/↓: navigate  •  ←/→ or [space]/[enter]: change value  •  esc: resume", True, COLOR_FUTURE)
         self.screen.blit(hint_surf, hint_surf.get_rect(center=(center_x, card_y + card_h - 16)))
 
     def _draw_practice_pause_menu(self, engine, nav_options, selected_idx, center_x, sw, sh):
@@ -591,11 +591,11 @@ class Renderer:
                     self.screen.blit(opt_surf, (opt_x, row_y + 13))
                     opt_x -= 14
             else:
-                act_surf = self.font_mgr.font_nav.render("enter / space", True, COLOR_ACCENT if is_sel else COLOR_FUTURE)
+                act_surf = self.font_mgr.font_nav.render("[space] / [enter]", True, COLOR_ACCENT if is_sel else COLOR_FUTURE)
                 self.screen.blit(act_surf, (card_x + card_w - 32 - act_surf.get_width(), row_y + 13))
 
         hint_surf = self.font_mgr.font_nav.render(
-            "↑/↓: navigate  •  enter/space: select  •  esc: resume", True, COLOR_FUTURE)
+            "↑/↓: navigate  •  ←/→ or [space]/[enter]: change value  •  esc: resume", True, COLOR_FUTURE)
         self.screen.blit(hint_surf, hint_surf.get_rect(center=(center_x, card_y + card_h - 16)))
 
     def _draw_lessons_pause_menu(self, selected_idx, center_x, sw, sh):
@@ -630,11 +630,16 @@ class Renderer:
             lbl_surf = self.font_mgr.font_label.render(f"{prefix}{label}", True, lbl_col)
             self.screen.blit(lbl_surf, (card_x + 36, row_y + 13))
 
-            act_surf = self.font_mgr.font_nav.render("enter / space", True, COLOR_ACCENT if is_sel else COLOR_FUTURE)
+            act_surf = self.font_mgr.font_nav.render("[space] / [enter]", True, COLOR_ACCENT if is_sel else COLOR_FUTURE)
+            # Draw a subtle bordered background around the key labels to make them stand out
+            act_w = act_surf.get_width()
+            b_rect = pygame.Rect(card_x + card_w - 32 - act_w - 8, row_y + 8, act_w + 12, item_h - 18)
+            pygame.draw.rect(self.screen, (30, 30, 32), b_rect, border_radius=4)
+            pygame.draw.rect(self.screen, COLOR_MUTED, b_rect, width=1, border_radius=4)
             self.screen.blit(act_surf, (card_x + card_w - 32 - act_surf.get_width(), row_y + 13))
 
         hint_surf = self.font_mgr.font_nav.render(
-            "↑/↓: navigate  •  enter/space: select  •  esc: resume", True, COLOR_FUTURE)
+            "↑/↓: navigate  •  ←/→ or [space]/[enter]: change value  •  esc: resume", True, COLOR_FUTURE)
         self.screen.blit(hint_surf, hint_surf.get_rect(center=(center_x, card_y + card_h - 16)))
 
     # ─────────────────────────────────────────────────────────────────────────

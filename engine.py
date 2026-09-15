@@ -207,6 +207,19 @@ class TypingEngine:
 
     def _handle_space(self):
         word = self.words[self.current_word_idx]
+        # If we're in stop-on-error mode, don't allow using space to skip a word
+        if self.input_mode == InputMode.MODE_A:
+            # Only accept space as a delimiter when the current word has been fully typed
+            if self.current_char_idx < len(word.target_text):
+                return
+
+        # If we're mid-word (haven't reached the end of the target text), treat
+        # the space as a regular character (advance one character) in non-stop modes.
+        if self.current_char_idx < len(word.target_text):
+            # Delegate to normal char handler so errors/typing state are recorded
+            self._handle_char(' ')
+            return
+
         # Space is only accepted as a delimiter when current word has >= 1 char typed
         if word.typed_len == 0:
             return
