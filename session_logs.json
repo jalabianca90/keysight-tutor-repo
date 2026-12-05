@@ -216,5 +216,31 @@
             }
         },
         "timestamp": "2026-09-15 15:03:57"
+    },
+    {
+        "test_category": "words",
+        "target_val": 50,
+        "duration_sec": 80.86,
+        "wpm": 31.76,
+        "accuracy": 100.0,
+        "errors": 7,
+        "error_map": {
+            "e": {
+                "w": 1,
+                "a": 1
+            },
+            "o": {
+                "i": 1,
+                "n": 1,
+                "g": 1
+            },
+            "g": {
+                "h": 1
+            },
+            "y": {
+                "u": 1
+            }
+        },
+        "timestamp": "2026-11-07 15:19:08"
     }
 ]
