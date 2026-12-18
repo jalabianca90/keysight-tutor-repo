@@ -1,9 +1,10 @@
 import sys
 import pygame
-from model import InputMode, TestCategory, AppScreenState
+from model import CharState, InputMode, TestCategory, AppScreenState
 from engine import TypingEngine, GameState
 from renderer import Renderer
 from view import KeyboardView
+import settings_manager
 
 
 def reset_renderer_anims(renderer):
@@ -12,6 +13,118 @@ def reset_renderer_anims(renderer):
     renderer.scroll_start_time = 0.0
     renderer.scroll_curr_y = 0.0
     renderer.scroll_target_y = 0.0
+    renderer.zen_alpha = 255.0
+
+
+def _activate_home_item(idx, test_engine, practice_engine, renderer, keyboard_view):
+    """Transition to the selected Home Hub destination. Returns (new_screen, keep_running)."""
+    if idx == 0:  # Lessons
+        return AppScreenState.LESSONS_MODE, True
+    elif idx == 1:  # Practice
+        practice_engine.reset()
+        reset_renderer_anims(renderer)
+        keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
+        return AppScreenState.PRACTICE_MODE, True
+    elif idx == 2:  # Evaluations
+        test_engine.reset()
+        reset_renderer_anims(renderer)
+        return AppScreenState.TYPING_TEST, True
+    elif idx == 3:  # Stats
+        return AppScreenState.STATS_VIEW, True
+    elif idx == 4:  # Settings
+        return AppScreenState.SETTINGS_VIEW, True
+    elif idx == 5:  # Exit
+        return AppScreenState.HOME_MENU, False
+    return AppScreenState.HOME_MENU, True
+
+
+def _apply_nav_click(action, value, engine, renderer, keyboard_view=None, settings=None):
+    """Apply a clickable top-nav pill selection and reset the active engine."""
+    changed = False
+    if action == "category" and engine.test_category != value:
+        engine.test_category = value
+        changed = True
+    elif action == "duration" and engine.duration_sec != value:
+        engine.duration_sec = value
+        changed = True
+    elif action == "word_count" and engine.word_count_target != value:
+        engine.word_count_target = value
+        changed = True
+    elif action == "mode" and engine.input_mode != value:
+        engine.input_mode = value
+        if settings is not None:
+            settings["default_input_mode"] = value
+            settings_manager.save_settings(settings)
+        changed = True
+    elif action == "punct":
+        engine.use_punctuation = not engine.use_punctuation
+        if settings is not None:
+            settings["use_punctuation"] = engine.use_punctuation
+            settings_manager.save_settings(settings)
+        changed = True
+    elif action == "nums":
+        engine.use_numbers = not engine.use_numbers
+        if settings is not None:
+            settings["use_numbers"] = engine.use_numbers
+            settings_manager.save_settings(settings)
+        changed = True
+    elif action == "zones" and keyboard_view is not None:
+        keyboard_view.show_finger_zones = not keyboard_view.show_finger_zones
+        if settings is not None:
+            settings["finger_zones"] = keyboard_view.show_finger_zones
+            settings_manager.save_settings(settings)
+
+    if changed:
+        engine.reset()
+        reset_renderer_anims(renderer)
+        if keyboard_view is not None:
+            keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
+
+
+def _apply_settings_action(idx, direction, settings, test_engine, practice_engine, renderer, keyboard_view):
+    """Adjust a setting row. Returns True if the user chose to return/back out."""
+    if idx == 0:  # Zen Typing
+        settings["zen_typing"] = not settings.get("zen_typing", False)
+        if not settings["zen_typing"]:
+            renderer.zen_alpha = 255.0
+        settings_manager.save_settings(settings)
+    elif idx == 1:  # Finger Zones
+        new_val = not settings.get("finger_zones", False)
+        settings["finger_zones"] = new_val
+        keyboard_view.show_finger_zones = new_val
+        settings_manager.save_settings(settings)
+    elif idx == 2:  # Input Mode (Stop on Error first)
+        modes = [InputMode.MODE_A, InputMode.MODE_B, InputMode.MODE_C]
+        curr = settings.get("default_input_mode", InputMode.MODE_A)
+        ci = modes.index(curr) if curr in modes else 0
+        new_mode = modes[(ci + direction) % len(modes)]
+        settings["default_input_mode"] = new_mode
+        settings_manager.save_settings(settings)
+        test_engine.input_mode = new_mode
+        practice_engine.input_mode = new_mode
+    elif idx == 3:  # Punctuation
+        new_val = not settings.get("use_punctuation", False)
+        settings["use_punctuation"] = new_val
+        settings_manager.save_settings(settings)
+        test_engine.use_punctuation = new_val
+        practice_engine.use_punctuation = new_val
+        test_engine.reset()
+        practice_engine.reset()
+        reset_renderer_anims(renderer)
+        keyboard_view.clear_states()
+    elif idx == 4:  # Numbers
+        new_val = not settings.get("use_numbers", False)
+        settings["use_numbers"] = new_val
+        settings_manager.save_settings(settings)
+        test_engine.use_numbers = new_val
+        practice_engine.use_numbers = new_val
+        test_engine.reset()
+        practice_engine.reset()
+        reset_renderer_anims(renderer)
+        keyboard_view.clear_states()
+    elif idx == 5:  # Back / Return
+        return True
+    return False
 
 
 def main():
@@ -20,44 +133,59 @@ def main():
     pygame.display.set_caption("KeySight - Visual Typing Tutor")
     clock = pygame.time.Clock()
 
+    # ── Settings ─────────────────────────────────────────────────────────────
+    settings = settings_manager.load_settings()
+
     # ── Engines ──────────────────────────────────────────────────────────────
     test_engine = TypingEngine(
         test_category=TestCategory.TIME,
         duration_sec=15,
         word_count_target=25,
-        input_mode=InputMode.MODE_B,
-        use_punctuation=False,
-        use_numbers=False
+        input_mode=settings["default_input_mode"],
+        use_punctuation=settings["use_punctuation"],
+        use_numbers=settings["use_numbers"],
     )
     practice_engine = TypingEngine(
         test_category=TestCategory.WORDS,
         duration_sec=15,
         word_count_target=25,
-        input_mode=InputMode.MODE_B,
-        use_punctuation=False,
-        use_numbers=False
+        input_mode=settings["default_input_mode"],
+        use_punctuation=settings["use_punctuation"],
+        use_numbers=settings["use_numbers"],
     )
 
     renderer = Renderer(screen)
     keyboard_view = KeyboardView(screen)
+    keyboard_view.show_finger_zones = settings.get("finger_zones", False)
 
     # ── Application State ─────────────────────────────────────────────────────
     app_screen = AppScreenState.HOME_MENU
-
-    # Home menu selection (0=Typing Test, 1=Practice, 2=Lessons, 3=Stats, 4=Exit)
     home_selected_idx = 0
-    HOME_ITEMS = 5
+    HOME_ITEMS = 6
 
-    # Pause menu state (shared across modules, content is contextual)
     pause_open = False
     pause_selected_idx = 0
 
-    # Test pause menu: 7 settings items + actions
-    # Practice pause menu: items + actions
-    # Lessons pause menu: 2 items
+    settings_selected_idx = 0
+    SETTINGS_ITEMS = 6
+    settings_return_screen = AppScreenState.HOME_MENU
+    settings_from_pause = False
+
+    def open_settings(from_pause=False):
+        nonlocal app_screen, settings_return_screen, settings_from_pause, settings_selected_idx
+        settings_return_screen = app_screen
+        settings_from_pause = from_pause
+        settings_selected_idx = 0
+        app_screen = AppScreenState.SETTINGS_VIEW
+
+    def close_settings():
+        nonlocal app_screen, pause_open
+        app_screen = settings_return_screen
+        pause_open = settings_from_pause
 
     running = True
     while running:
+        mouse_pos = pygame.mouse.get_pos()
 
         # ── Event Loop ────────────────────────────────────────────────────────
         for event in pygame.event.get():
@@ -69,6 +197,24 @@ def main():
                 renderer.screen = screen
                 keyboard_view.screen = screen
 
+            elif event.type == pygame.MOUSEMOTION:
+                mx, my = event.pos
+                if app_screen == AppScreenState.HOME_MENU:
+                    for rect, idx in renderer.home_item_rects:
+                        if rect.collidepoint(mx, my):
+                            home_selected_idx = idx
+                            break
+                elif app_screen == AppScreenState.SETTINGS_VIEW:
+                    for rect, idx in renderer.settings_item_rects:
+                        if rect.collidepoint(mx, my):
+                            settings_selected_idx = idx
+                            break
+                elif pause_open:
+                    for rect, idx in renderer.pause_item_rects:
+                        if rect.collidepoint(mx, my):
+                            pause_selected_idx = idx
+                            break
+
             elif event.type == pygame.KEYDOWN:
 
                 # ── HOME MENU ─────────────────────────────────────────────────
@@ -78,30 +224,33 @@ def main():
                     elif event.key in (pygame.K_DOWN, pygame.K_s):
                         home_selected_idx = (home_selected_idx + 1) % HOME_ITEMS
                     elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
-                        _launch_home_selection(
-                            home_selected_idx,
-                            app_screen_ref=[],   # unused, handled below via return
-                        )
-                        if home_selected_idx == 0:
-                            app_screen = AppScreenState.TYPING_TEST
-                            test_engine.reset()
-                            reset_renderer_anims(renderer)
-                        elif home_selected_idx == 1:
-                            app_screen = AppScreenState.PRACTICE_MODE
-                            practice_engine.reset()
-                            reset_renderer_anims(renderer)
-                            keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
-                        elif home_selected_idx == 2:
-                            app_screen = AppScreenState.LESSONS_MODE
-                        elif home_selected_idx == 3:
-                            app_screen = AppScreenState.STATS_VIEW
-                        elif home_selected_idx == 4:
-                            running = False
+                        if home_selected_idx == 4:
+                            open_settings(from_pause=False)
+                        else:
+                            app_screen, running = _activate_home_item(
+                                home_selected_idx, test_engine, practice_engine, renderer, keyboard_view
+                            )
 
                 # ── STATS VIEW ────────────────────────────────────────────────
                 elif app_screen == AppScreenState.STATS_VIEW:
                     if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
                         app_screen = AppScreenState.HOME_MENU
+
+                # ── SETTINGS VIEW ─────────────────────────────────────────────
+                elif app_screen == AppScreenState.SETTINGS_VIEW:
+                    if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+                        close_settings()
+                    elif event.key in (pygame.K_UP, pygame.K_w):
+                        settings_selected_idx = (settings_selected_idx - 1) % SETTINGS_ITEMS
+                    elif event.key in (pygame.K_DOWN, pygame.K_s):
+                        settings_selected_idx = (settings_selected_idx + 1) % SETTINGS_ITEMS
+                    elif event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_RETURN, pygame.K_SPACE):
+                        direction = 1 if event.key in (pygame.K_RIGHT, pygame.K_RETURN, pygame.K_SPACE) else -1
+                        if _apply_settings_action(
+                            settings_selected_idx, direction, settings,
+                            test_engine, practice_engine, renderer, keyboard_view
+                        ):
+                            close_settings()
 
                 # ── LESSONS MODE ──────────────────────────────────────────────
                 elif app_screen == AppScreenState.LESSONS_MODE:
@@ -112,19 +261,21 @@ def main():
                         else:
                             pause_open = False
                     elif pause_open:
-                        num_items = 2  # Resume, Main Menu
+                        num_items = 3  # Resume, Settings, Main Menu
                         if event.key in (pygame.K_UP, pygame.K_w):
                             pause_selected_idx = (pause_selected_idx - 1) % num_items
                         elif event.key in (pygame.K_DOWN, pygame.K_s):
                             pause_selected_idx = (pause_selected_idx + 1) % num_items
                         elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
-                            if pause_selected_idx == 0:  # Resume
+                            if pause_selected_idx == 0:
                                 pause_open = False
-                            elif pause_selected_idx == 1:  # Main Menu
+                            elif pause_selected_idx == 1:
+                                open_settings(from_pause=True)
+                            elif pause_selected_idx == 2:
                                 pause_open = False
                                 app_screen = AppScreenState.HOME_MENU
 
-                # ── TYPING TEST ───────────────────────────────────────────────
+                # ── EVALUATIONS (TYPING TEST) ─────────────────────────────────
                 elif app_screen == AppScreenState.TYPING_TEST:
                     if event.key == pygame.K_ESCAPE:
                         if not pause_open:
@@ -139,15 +290,18 @@ def main():
                         _psi_ref = [pause_selected_idx]
                         _po_ref = [pause_open]
                         _as_ref = [app_screen]
-                        _handle_test_pause_keys(event, test_engine, renderer, _psi_ref, _po_ref, _as_ref)
+                        opened_settings = _handle_test_pause_keys(
+                            event.key, test_engine, renderer, _psi_ref, _po_ref, _as_ref
+                        )
                         pause_selected_idx = _psi_ref[0]
                         pause_open = _po_ref[0]
                         app_screen = _as_ref[0]
-                        if not pause_open and app_screen == AppScreenState.TYPING_TEST:
+                        if opened_settings:
+                            open_settings(from_pause=True)
+                        elif not pause_open and app_screen == AppScreenState.TYPING_TEST:
                             test_engine.resume()
 
                     else:
-                        # Game screen key handling
                         if event.key == pygame.K_TAB or (
                             event.key == pygame.K_RETURN and test_engine.state == GameState.FINISHED
                         ):
@@ -175,15 +329,18 @@ def main():
                         _psi_ref = [pause_selected_idx]
                         _po_ref = [pause_open]
                         _as_ref = [app_screen]
-                        _handle_practice_pause_keys(event, practice_engine, renderer, keyboard_view, _psi_ref, _po_ref, _as_ref)
+                        opened_settings = _handle_practice_pause_keys(
+                            event.key, practice_engine, renderer, keyboard_view, _psi_ref, _po_ref, _as_ref
+                        )
                         pause_selected_idx = _psi_ref[0]
                         pause_open = _po_ref[0]
                         app_screen = _as_ref[0]
-                        if not pause_open and app_screen == AppScreenState.PRACTICE_MODE:
+                        if opened_settings:
+                            open_settings(from_pause=True)
+                        elif not pause_open and app_screen == AppScreenState.PRACTICE_MODE:
                             practice_engine.resume()
 
                     else:
-                        # Practice typing input (same as test but also updates keyboard view)
                         if event.key == pygame.K_TAB or (
                             event.key == pygame.K_RETURN and practice_engine.state == GameState.FINISHED
                         ):
@@ -199,59 +356,112 @@ def main():
                         elif event.unicode and len(event.unicode) == 1 and ord(event.unicode) >= 32:
                             char = event.unicode
                             practice_engine.process_key(char)
-                            # Determine correct/wrong for keyboard view
                             if practice_engine.current_word_idx < len(practice_engine.words):
                                 word = practice_engine.words[practice_engine.current_word_idx]
-                                # Last typed char index
                                 ci = practice_engine.current_char_idx - 1
                                 if 0 <= ci < len(word.chars):
-                                    from model import CharState
                                     if word.chars[ci].state == CharState.CORRECT:
-                                        keyboard_view.set_key_state(char.upper(), 'correct')
+                                        keyboard_view.set_key_state(char, 'correct')
                                     else:
-                                        keyboard_view.set_key_state(char.upper(), 'wrong')
+                                        keyboard_view.set_key_state(char, 'wrong')
                                 else:
-                                    keyboard_view.set_key_state(char.upper(), 'pressed')
+                                    keyboard_view.set_key_state(char, 'pressed')
                             else:
-                                keyboard_view.set_key_state(char.upper(), 'pressed')
+                                keyboard_view.set_key_state(char, 'pressed')
 
-            elif event.type == pygame.MOUSEBUTTONDOWN:
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 mx, my = event.pos
+
                 if app_screen == AppScreenState.HOME_MENU:
-                    _handle_home_mouse(mx, my, sw, sh, home_selected_idx, [])
-                    # Check card item clicks
-                    card_w, card_h = 420, 340
-                    card_x = (sw - card_w) // 2
-                    card_y = (sh - card_h) // 2
-                    item_start_y = card_y + 60
-                    item_h = 52
-                    for i in range(HOME_ITEMS):
-                        row_y = item_start_y + i * item_h
-                        if card_x + 20 <= mx <= card_x + card_w - 20 and row_y <= my < row_y + item_h:
-                            home_selected_idx = i
-                            if i == 0:
-                                app_screen = AppScreenState.TYPING_TEST
-                                test_engine.reset()
-                                reset_renderer_anims(renderer)
-                            elif i == 1:
-                                app_screen = AppScreenState.PRACTICE_MODE
-                                practice_engine.reset()
-                                reset_renderer_anims(renderer)
-                                keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
-                            elif i == 2:
-                                app_screen = AppScreenState.LESSONS_MODE
-                            elif i == 3:
-                                app_screen = AppScreenState.STATS_VIEW
-                            elif i == 4:
-                                running = False
+                    for rect, idx in renderer.home_item_rects:
+                        if rect.collidepoint(mx, my):
+                            home_selected_idx = idx
+                            if idx == 4:
+                                open_settings(from_pause=False)
+                            else:
+                                app_screen, running = _activate_home_item(
+                                    idx, test_engine, practice_engine, renderer, keyboard_view
+                                )
                             break
 
                 elif app_screen == AppScreenState.STATS_VIEW:
-                    # Click anywhere to go back
-                    app_screen = AppScreenState.HOME_MENU
+                    if renderer.stats_back_rect and renderer.stats_back_rect.collidepoint(mx, my):
+                        app_screen = AppScreenState.HOME_MENU
 
-        # ── Resolve active engine after events (reflects state changes this frame)
-        sw, sh = screen.get_size()
+                elif app_screen == AppScreenState.SETTINGS_VIEW:
+                    if renderer.settings_back_rect and renderer.settings_back_rect.collidepoint(mx, my):
+                        close_settings()
+                    else:
+                        for rect, idx in renderer.settings_item_rects:
+                            if rect.collidepoint(mx, my):
+                                settings_selected_idx = idx
+                                if _apply_settings_action(
+                                    idx, 1, settings,
+                                    test_engine, practice_engine, renderer, keyboard_view
+                                ):
+                                    close_settings()
+                                break
+
+                elif pause_open:
+                    for rect, idx in renderer.pause_item_rects:
+                        if rect.collidepoint(mx, my):
+                            pause_selected_idx = idx
+                            if app_screen == AppScreenState.TYPING_TEST:
+                                _psi_ref = [pause_selected_idx]
+                                _po_ref = [pause_open]
+                                _as_ref = [app_screen]
+                                opened_settings = _handle_test_pause_keys(
+                                    pygame.K_RETURN, test_engine, renderer, _psi_ref, _po_ref, _as_ref
+                                )
+                                pause_selected_idx, pause_open, app_screen = _psi_ref[0], _po_ref[0], _as_ref[0]
+                                if opened_settings:
+                                    open_settings(from_pause=True)
+                                elif not pause_open and app_screen == AppScreenState.TYPING_TEST:
+                                    test_engine.resume()
+                            elif app_screen == AppScreenState.PRACTICE_MODE:
+                                _psi_ref = [pause_selected_idx]
+                                _po_ref = [pause_open]
+                                _as_ref = [app_screen]
+                                opened_settings = _handle_practice_pause_keys(
+                                    pygame.K_RETURN, practice_engine, renderer, keyboard_view, _psi_ref, _po_ref, _as_ref
+                                )
+                                pause_selected_idx, pause_open, app_screen = _psi_ref[0], _po_ref[0], _as_ref[0]
+                                if opened_settings:
+                                    open_settings(from_pause=True)
+                                elif not pause_open and app_screen == AppScreenState.PRACTICE_MODE:
+                                    practice_engine.resume()
+                            elif app_screen == AppScreenState.LESSONS_MODE:
+                                if idx == 0:
+                                    pause_open = False
+                                elif idx == 1:
+                                    open_settings(from_pause=True)
+                                elif idx == 2:
+                                    pause_open = False
+                                    app_screen = AppScreenState.HOME_MENU
+                            break
+
+                elif app_screen in (AppScreenState.TYPING_TEST, AppScreenState.PRACTICE_MODE):
+                    curr_eng = test_engine if app_screen == AppScreenState.TYPING_TEST else practice_engine
+                    kb_arg = keyboard_view if app_screen == AppScreenState.PRACTICE_MODE else None
+
+                    if curr_eng.state == GameState.FINISHED:
+                        for rect, action in renderer.results_button_rects:
+                            if rect.collidepoint(mx, my):
+                                if action == "restart":
+                                    curr_eng.reset()
+                                    reset_renderer_anims(renderer)
+                                    if kb_arg is not None:
+                                        kb_arg.key_states = {k: 'default' for k in kb_arg.key_states}
+                                elif action == "menu":
+                                    app_screen = AppScreenState.HOME_MENU
+                                break
+                    else:
+                        for rect, action, val in renderer.nav_hitboxes:
+                            if rect.collidepoint(mx, my):
+                                _apply_nav_click(action, val, curr_eng, renderer, kb_arg, settings=settings)
+                                break
+
+        # ── Resolve active engine after events ────────────────────────────────
         if app_screen == AppScreenState.TYPING_TEST:
             active_engine = test_engine
         elif app_screen == AppScreenState.PRACTICE_MODE:
@@ -268,13 +478,13 @@ def main():
                 'mode': active_engine.input_mode,
                 'punct': active_engine.use_punctuation,
                 'nums': active_engine.use_numbers,
+                'finger_zones': keyboard_view.show_finger_zones,
             }
 
         # ── Engine Updates ────────────────────────────────────────────────────
         if active_engine:
             active_engine.update()
 
-        # Update keyboard target key highlight for practice mode
         if app_screen == AppScreenState.PRACTICE_MODE and not pause_open:
             _update_practice_keyboard_target(practice_engine, keyboard_view)
 
@@ -287,6 +497,10 @@ def main():
             pause_selected_idx=pause_selected_idx,
             home_selected_idx=home_selected_idx,
             keyboard_view=keyboard_view,
+            mouse_pos=mouse_pos,
+            settings=settings,
+            settings_selected_idx=settings_selected_idx,
+            settings_from_pause=settings_from_pause,
         )
 
         pygame.display.flip()
@@ -294,15 +508,6 @@ def main():
 
     pygame.quit()
     sys.exit()
-
-
-def _launch_home_selection(idx, app_screen_ref):
-    """Stub — actual transition is done inline in main loop."""
-    pass
-
-
-def _handle_home_mouse(mx, my, sw, sh, selected, ref):
-    pass
 
 
 def _update_practice_keyboard_target(engine, keyboard_view):
@@ -314,34 +519,28 @@ def _update_practice_keyboard_target(engine, keyboard_view):
         word = engine.words[engine.current_word_idx]
         if engine.current_char_idx < len(word.target_text):
             target_char = word.target_text[engine.current_char_idx]
-            keyboard_view.set_target_key(target_char.upper())
+            keyboard_view.set_target_key(target_char)
         else:
             keyboard_view.set_target_key('Space')
     else:
         keyboard_view.set_target_key(None)
 
 
-def _handle_test_pause_keys(event, engine, renderer, pause_selected_idx_ref, pause_open_ref, app_screen_ref):
-    """Handle keyboard events while the Typing Test pause menu is open."""
-    # Test pause menu items: Mode Category(0), Target(1), Input Mode(2), Punctuation(3), Numbers(4),
-    #                        Resume Test(5), Restart Test(6), Main Menu(7)
-    num_items = 8
+def _handle_test_pause_keys(key, engine, renderer, pause_selected_idx_ref, pause_open_ref, app_screen_ref):
+    """Handle keyboard/click actions while the Evaluations pause menu is open.
+    Returns True if the user selected Settings.
+    """
+    num_items = 6  # Mode Category(0), Target(1), Resume(2), Restart(3), Settings(4), Main Menu(5)
 
-    if event.key in (pygame.K_UP, pygame.K_w):
+    if key in (pygame.K_UP, pygame.K_w):
         pause_selected_idx_ref[0] = (pause_selected_idx_ref[0] - 1) % num_items
-    elif event.key in (pygame.K_DOWN, pygame.K_s):
+    elif key in (pygame.K_DOWN, pygame.K_s):
         pause_selected_idx_ref[0] = (pause_selected_idx_ref[0] + 1) % num_items
-    elif event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_SPACE, pygame.K_RETURN):
-        # Allow left/right (and space/enter) to change the currently-selected setting.
-        # For setting items (0-4) treat space as left, return as right; arrow keys behave naturally.
+    elif key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_SPACE, pygame.K_RETURN):
         idx = pause_selected_idx_ref[0]
-        if event.key == pygame.K_RIGHT or event.key == pygame.K_RETURN:
-            dir = 1
-        else:
-            dir = -1
+        direction = 1 if key in (pygame.K_RIGHT, pygame.K_RETURN) else -1
 
         if idx == 0:
-            # Toggle category regardless of direction
             engine.test_category = TestCategory.WORDS if engine.test_category == TestCategory.TIME else TestCategory.TIME
             engine.reset()
             reset_renderer_anims(renderer)
@@ -349,88 +548,70 @@ def _handle_test_pause_keys(event, engine, renderer, pause_selected_idx_ref, pau
             if engine.test_category == TestCategory.TIME:
                 durations = [15, 30, 60]
                 ci = durations.index(engine.duration_sec) if engine.duration_sec in durations else 0
-                engine.duration_sec = durations[(ci + dir) % len(durations)]
+                engine.duration_sec = durations[(ci + direction) % len(durations)]
             else:
                 counts = [10, 25, 50, 100]
                 ci = counts.index(engine.word_count_target) if engine.word_count_target in counts else 0
-                engine.word_count_target = counts[(ci + dir) % len(counts)]
+                engine.word_count_target = counts[(ci + direction) % len(counts)]
             engine.reset()
             reset_renderer_anims(renderer)
         elif idx == 2:
-            modes = [InputMode.MODE_B, InputMode.MODE_A, InputMode.MODE_C]
-            ci = modes.index(engine.input_mode)
-            engine.input_mode = modes[(ci + dir) % len(modes)]
-            engine.reset()
-            reset_renderer_anims(renderer)
-        elif idx == 3:
-            # Punctuation is a toggle; direction flips it
-            engine.use_punctuation = not engine.use_punctuation
-            engine.reset()
-            reset_renderer_anims(renderer)
-        elif idx == 4:
-            # Numbers is a toggle; direction flips it
-            engine.use_numbers = not engine.use_numbers
-            engine.reset()
-            reset_renderer_anims(renderer)
-        elif idx == 5:  # Resume
-            # For action items, space/enter/return should still act as selection (resume)
-            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
                 pause_open_ref[0] = False
-        elif idx == 6:  # Restart
-            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+        elif idx == 3:
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
                 engine.reset()
                 reset_renderer_anims(renderer)
                 pause_open_ref[0] = False
-        elif idx == 7:  # Main Menu
-            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+        elif idx == 4:
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
+                return True
+        elif idx == 5:
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
                 pause_open_ref[0] = False
                 app_screen_ref[0] = AppScreenState.HOME_MENU
+    return False
 
 
-def _handle_practice_pause_keys(event, engine, renderer, keyboard_view,
-                                  pause_selected_idx_ref, pause_open_ref, app_screen_ref):
-    """Handle keyboard events while the Practice Mode pause menu is open."""
-    # Practice pause items: Word Count(0), Input Mode(1), Resume(2), Restart(3), Main Menu(4)
-    num_items = 5
+def _handle_practice_pause_keys(key, engine, renderer, keyboard_view,
+                                pause_selected_idx_ref, pause_open_ref, app_screen_ref):
+    """Handle keyboard/click actions while the Practice Mode pause menu is open.
+    Returns True if the user selected Settings.
+    """
+    num_items = 5  # Word Count(0), Resume(1), Restart(2), Settings(3), Main Menu(4)
 
-    if event.key in (pygame.K_UP, pygame.K_w):
+    if key in (pygame.K_UP, pygame.K_w):
         pause_selected_idx_ref[0] = (pause_selected_idx_ref[0] - 1) % num_items
-    elif event.key in (pygame.K_DOWN, pygame.K_s):
+    elif key in (pygame.K_DOWN, pygame.K_s):
         pause_selected_idx_ref[0] = (pause_selected_idx_ref[0] + 1) % num_items
-    elif event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_SPACE, pygame.K_RETURN):
-        # Allow left/right (and space/enter) to change the currently-selected setting in practice pause
+    elif key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_SPACE, pygame.K_RETURN):
         idx = pause_selected_idx_ref[0]
-        if event.key == pygame.K_RIGHT or event.key == pygame.K_RETURN:
-            dir = 1
-        else:
-            dir = -1
-        if idx == 0:  # Word Count
+        direction = 1 if key in (pygame.K_RIGHT, pygame.K_RETURN) else -1
+
+        if idx == 0:
             counts = [10, 25, 50, 100]
             ci = counts.index(engine.word_count_target) if engine.word_count_target in counts else 0
-            engine.word_count_target = counts[(ci + dir) % len(counts)]
+            engine.word_count_target = counts[(ci + direction) % len(counts)]
             engine.reset()
             reset_renderer_anims(renderer)
             keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
-        elif idx == 1:  # Input Mode
-            modes = [InputMode.MODE_B, InputMode.MODE_A, InputMode.MODE_C]
-            ci = modes.index(engine.input_mode)
-            engine.input_mode = modes[(ci + dir) % len(modes)]
-            engine.reset()
-            reset_renderer_anims(renderer)
-            keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
-        elif idx == 2:  # Resume
-            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+        elif idx == 1:
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
                 pause_open_ref[0] = False
-        elif idx == 3:  # Restart
-            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+        elif idx == 2:
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
                 engine.reset()
                 reset_renderer_anims(renderer)
                 keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
                 pause_open_ref[0] = False
-        elif idx == 4:  # Main Menu
-            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+        elif idx == 3:
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
+                return True
+        elif idx == 4:
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
                 pause_open_ref[0] = False
                 app_screen_ref[0] = AppScreenState.HOME_MENU
+    return False
 
 
 if __name__ == "__main__":

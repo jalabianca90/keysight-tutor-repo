@@ -8,7 +8,7 @@ class GameState:
     FINISHED = 2
 
 class TypingEngine:
-    def __init__(self, test_category=TestCategory.TIME, duration_sec=15, word_count_target=25, input_mode=InputMode.MODE_B, use_punctuation=False, use_numbers=False):
+    def __init__(self, test_category=TestCategory.TIME, duration_sec=15, word_count_target=25, input_mode=InputMode.MODE_A, use_punctuation=False, use_numbers=False):
         self.test_category = test_category
         self.duration_sec = duration_sec
         self.word_count_target = word_count_target
@@ -294,11 +294,11 @@ class TypingEngine:
         # Standard Monkeytype formulas:
         # WPM = (correct_chars / 5) / minutes
         # RAW = (total_typed_chars / 5) / minutes
-        # ACC = correct_chars / total_typed_chars
+        # ACC = correct_keystrokes / total_keystrokes (tracks mistakes even in stop-on-error mode)
         self.live_wpm = (total_correct_chars / 5.0) / minutes
         self.live_raw = (total_typed_chars / 5.0) / minutes
-        if total_typed_chars > 0:
-            self.live_acc = (total_correct_chars / total_typed_chars) * 100.0
+        if self.total_keystrokes > 0:
+            self.live_acc = (self.correct_keystrokes / self.total_keystrokes) * 100.0
         else:
             self.live_acc = 100.0
 

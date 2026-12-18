@@ -7,9 +7,9 @@ class CharState:
     EXTRA = 3      # Typed beyond word length - red (#ca4751)
 
 class InputMode:
-    MODE_B = "on_error_off"      # Default: advance index on error, record errors
-    MODE_A = "stop_on_error"     # Cursor won't advance on wrong char
-    MODE_C = "required_backspace"# Swallow inputs until error origin is backspaced
+    MODE_A = "stop_on_error"      # Default: cursor won't advance on wrong char
+    MODE_B = "on_error_off"       # Advance index on error, record errors
+    MODE_C = "required_backspace" # Swallow inputs until error origin is backspaced
 
 class TestCategory:
     TIME = "time"
@@ -21,6 +21,7 @@ class AppScreenState:
     PRACTICE_MODE = "practice_mode"
     LESSONS_MODE = "lessons_mode"
     STATS_VIEW = "stats_view"
+    SETTINGS_VIEW = "settings_view"
 
 TOP_200_WORDS = [
     "the", "be", "of", "and", "a", "to", "in", "he", "have", "it",

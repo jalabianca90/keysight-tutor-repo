@@ -26,15 +26,23 @@ class FontManager:
         pygame.font.init()
         
         self.size_test = 48
+        self.size_title = 42
         self.size_timer = 34
+        self.size_heading = 22
         self.size_label = 16
         self.size_nav = 14
+        self.size_small = 12
         
         # Load JetBrains Mono fonts
         self.font_test = self._load_font(REGULAR_FONT_PATH, self.size_test)
+        self.font_title = self._load_font(BOLD_FONT_PATH, self.size_title)
         self.font_timer = self._load_font(BOLD_FONT_PATH, self.size_timer)
+        self.font_heading = self._load_font(BOLD_FONT_PATH, self.size_heading)
         self.font_label = self._load_font(REGULAR_FONT_PATH, self.size_label)
+        self.font_label_bold = self._load_font(BOLD_FONT_PATH, self.size_label)
         self.font_nav = self._load_font(REGULAR_FONT_PATH, self.size_nav)
+        self.font_nav_bold = self._load_font(BOLD_FONT_PATH, self.size_nav)
+        self.font_small = self._load_font(REGULAR_FONT_PATH, self.size_small)
 
         # Monospaced digit advance for tabular figures
         self.digit_advance = self.font_timer.size("0")[0]
