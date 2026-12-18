@@ -34,7 +34,7 @@ def save_test_result(wpm, accuracy, duration_sec, error_map=None, test_category=
     except Exception as e:
         print(f"Failed to save session log: {e}")
 
-def compute_stats_summary():
+def compute_stats_summary(recent_limit=12, chart_limit=20):
     """Compute aggregate stats summary from session_logs.json."""
     logs = load_session_logs()
     if not logs:
@@ -44,7 +44,9 @@ def compute_stats_summary():
             "top_wpm": 0.0,
             "avg_acc": 100.0,
             "top_errors": [],
-            "recent_tests": []
+            "error_counts": {},
+            "recent_tests": [],
+            "chart_tests": [],
         }
 
     total_tests = len(logs)
@@ -55,16 +57,22 @@ def compute_stats_summary():
     top_wpm = max(wpms) if wpms else 0.0
     avg_acc = sum(accs) / total_tests if total_tests > 0 else 100.0
 
-    # Aggregate key error frequencies
+    # Aggregate key error frequencies (normalize single chars to uppercase for heatmap accuracy)
     error_counts = {}
     for log in logs:
         err_map = log.get("error_map", {})
         for target, pressed_dict in err_map.items():
             cnt = sum(pressed_dict.values())
-            error_counts[target] = error_counts.get(target, 0) + cnt
+            norm_key = target.upper() if len(target) == 1 else target
+            error_counts[norm_key] = error_counts.get(norm_key, 0) + cnt
 
-    top_errors = sorted(error_counts.items(), key=lambda item: item[1], reverse=True)[:5]
-    recent_tests = list(reversed(logs[-5:]))
+    top_errors = sorted(
+        [(k, v) for k, v in error_counts.items() if k != "[overflow]"],
+        key=lambda item: item[1],
+        reverse=True,
+    )[:8]
+    recent_tests = list(reversed(logs[-recent_limit:]))
+    chart_tests = list(logs[-chart_limit:])
 
     return {
         "total_tests": total_tests,
@@ -72,5 +80,7 @@ def compute_stats_summary():
         "top_wpm": round(top_wpm, 1),
         "avg_acc": round(avg_acc, 1),
         "top_errors": top_errors,
-        "recent_tests": recent_tests
+        "error_counts": error_counts,
+        "recent_tests": recent_tests,
+        "chart_tests": chart_tests,
     }

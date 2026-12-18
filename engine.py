@@ -37,6 +37,9 @@ class TypingEngine:
         self.live_raw = 0.0
         self.live_acc = 100.0
         self.last_metrics_calc_time = 0.0
+        self.wpm_history = []
+        self.last_wpm_sample_time = 0.0
+        self.target_error_keys = None
         
         self.is_paused = False
         self.pause_start_time = 0.0
@@ -57,6 +60,7 @@ class TypingEngine:
                 paused_duration = time.monotonic() - self.pause_start_time
                 self.start_time += paused_duration
                 self.last_metrics_calc_time += paused_duration
+                self.last_wpm_sample_time += paused_duration
             self.is_paused = False
             self.pause_start_time = 0.0
 
@@ -67,8 +71,15 @@ class TypingEngine:
         else:
             self.pause()
 
-    def reset(self):
-        """Reset test state back to IDLE with fresh words."""
+    def reset(self, target_error_keys=None):
+        """Reset test state back to IDLE with fresh words.
+
+        If target_error_keys is provided (list of chars), generated words prioritize those keys.
+        Passing target_error_keys=[] clears any previous targeted filter.
+        """
+        if target_error_keys is not None:
+            self.target_error_keys = list(target_error_keys) if target_error_keys else None
+
         self.state = GameState.IDLE
         self.is_paused = False
         self.pause_start_time = 0.0
@@ -76,9 +87,9 @@ class TypingEngine:
         self.generator = WordGenerator(use_punctuation=self.use_punctuation, use_numbers=self.use_numbers)
         
         if self.test_category == TestCategory.WORDS:
-            self.words = self.generator.generate_block(self.word_count_target)
+            self.words = self.generator.generate_block(self.word_count_target, target_error_keys=self.target_error_keys)
         else:
-            self.words = self.generator.generate_block(50)
+            self.words = self.generator.generate_block(50, target_error_keys=self.target_error_keys)
 
         self.current_word_idx = 0
         self.current_char_idx = 0
@@ -94,6 +105,8 @@ class TypingEngine:
         self.live_raw = 0.0
         self.live_acc = 100.0
         self.last_metrics_calc_time = 0.0
+        self.wpm_history = []
+        self.last_wpm_sample_time = 0.0
 
     def update(self):
         """Update timer and calculate live metrics."""
@@ -109,6 +122,7 @@ class TypingEngine:
                     self.state = GameState.FINISHED
                     self.end_time = self.start_time + self.duration_sec
                     self._recalculate_metrics(final=True)
+                    self.wpm_history.append(round(self.live_wpm, 1))
                     if not self.has_logged_result:
                         save_test_result(self.live_wpm, self.live_acc, self.duration_sec, self.error_map, test_category=self.test_category, target_val=self.duration_sec)
                         self.has_logged_result = True
@@ -123,6 +137,7 @@ class TypingEngine:
                     self.state = GameState.FINISHED
                     self.end_time = now
                     self._recalculate_metrics(final=True)
+                    self.wpm_history.append(round(self.live_wpm, 1))
                     if not self.has_logged_result:
                         time_taken = max(0.01, self.end_time - self.start_time)
                         save_test_result(self.live_wpm, self.live_acc, time_taken, self.error_map, test_category=self.test_category, target_val=self.word_count_target)
@@ -134,9 +149,15 @@ class TypingEngine:
                 self._recalculate_metrics()
                 self.last_metrics_calc_time = now
 
+            # Sample WPM sparkline once per second
+            if elapsed >= 0.5 and (now - self.last_wpm_sample_time >= 1.0):
+                self._recalculate_metrics()
+                self.wpm_history.append(round(self.live_wpm, 1))
+                self.last_wpm_sample_time = now
+
         # Auto-extend word list as user approaches the end (only in time mode)
         if self.test_category == TestCategory.TIME and len(self.words) - self.current_word_idx < 15:
-            new_block = self.generator.generate_block(30)
+            new_block = self.generator.generate_block(30, target_error_keys=self.target_error_keys)
             self.words.extend(new_block)
 
     def process_key(self, char_str):
@@ -156,6 +177,7 @@ class TypingEngine:
             self.state = GameState.RUNNING
             self.start_time = now
             self.last_metrics_calc_time = now
+            self.last_wpm_sample_time = now
 
         current_word = self.words[self.current_word_idx]
 

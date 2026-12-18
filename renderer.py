@@ -59,6 +59,7 @@ class Renderer:
         self.pause_item_rects = []      # [(pygame.Rect, idx), ...]
         self.results_button_rects = []  # [(pygame.Rect, action), ...]
         self.settings_item_rects = []   # [(pygame.Rect, idx), ...]
+        self.stats_tab_rects = []       # [(pygame.Rect, tab_idx), ...]
         self.stats_back_rect = None     # pygame.Rect or None
         self.settings_back_rect = None  # pygame.Rect or None
 
@@ -91,7 +92,8 @@ class Renderer:
     def render(self, engine=None, nav_options=None, app_screen=AppScreenState.HOME_MENU,
                pause_open=False, pause_selected_idx=0, home_selected_idx=0,
                keyboard_view=None, mouse_pos=(0, 0), settings=None,
-               settings_selected_idx=0, settings_from_pause=False):
+               settings_selected_idx=0, settings_from_pause=False,
+               stats_cache=None, stats_tab_idx=0):
         now = time.monotonic()
         dt = max(0.001, min(0.1, now - self._last_frame_time))
         self._last_frame_time = now
@@ -102,6 +104,7 @@ class Renderer:
         self.pause_item_rects = []
         self.results_button_rects = []
         self.settings_item_rects = []
+        self.stats_tab_rects = []
         self.stats_back_rect = None
         self.settings_back_rect = None
 
@@ -127,7 +130,7 @@ class Renderer:
             self._draw_home_menu(sw, sh, home_selected_idx, mouse_pos)
 
         elif app_screen == AppScreenState.STATS_VIEW:
-            self._draw_home_stats(sw, sh, mouse_pos)
+            self._draw_home_stats(sw, sh, mouse_pos, stats_cache=stats_cache, tab_idx=stats_tab_idx, keyboard_view=keyboard_view)
 
         elif app_screen == AppScreenState.SETTINGS_VIEW:
             self._draw_settings_view(sw, sh, settings, settings_selected_idx, mouse_pos, settings_from_pause)
@@ -346,10 +349,11 @@ class Renderer:
     # STATS VIEW SCREEN (from Home)
     # ─────────────────────────────────────────────────────────────────────────
 
-    def _draw_home_stats(self, sw, sh, mouse_pos=(0, 0)):
-        """Full stats dashboard view launched from the Home Menu."""
+    def _draw_home_stats(self, sw, sh, mouse_pos=(0, 0), stats_cache=None, tab_idx=0, keyboard_view=None):
+        """Tabbed Stats Dashboard (Overview | Heatmap | History) using cached stats."""
         self.screen.fill(theme.BG_CANVAS)
         center_x = sw // 2
+        stats = stats_cache if stats_cache is not None else stats_manager.compute_stats_summary()
 
         # Clickable Back pill in top-left
         back_label = self.font_mgr.font_nav.render("← Menu", True, theme.TEXT_SECONDARY)
@@ -373,74 +377,298 @@ class Renderer:
 
         # Title
         title_surf = self.font_mgr.font_timer.render("STATS DASHBOARD", True, theme.ACCENT_GOLD)
-        self.screen.blit(title_surf, title_surf.get_rect(center=(center_x, 65)))
+        self.screen.blit(title_surf, title_surf.get_rect(center=(center_x, 48)))
 
-        pygame.draw.line(self.screen, theme.BORDER_SUBTLE, (center_x - 340, 100), (center_x + 340, 100), 1)
+        # Segmented Tab Bar
+        tabs = ["Overview", "Heatmap", "History"]
+        tab_w, tab_h, tab_gap = 122, 30, 6
+        bar_pad = 4
+        bar_w = len(tabs) * tab_w + (len(tabs) - 1) * tab_gap + bar_pad * 2
+        bar_h = tab_h + bar_pad * 2
+        bar_x = center_x - bar_w // 2
+        bar_y = 80
+        bar_rect = pygame.Rect(bar_x, bar_y, bar_w, bar_h)
+        pygame.draw.rect(self.screen, theme.SURFACE_PILL, bar_rect, border_radius=9)
+        pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, bar_rect, width=1, border_radius=9)
 
-        stats = stats_manager.compute_stats_summary()
-        y = 130
+        for i, t_name in enumerate(tabs):
+            tx = bar_x + bar_pad + i * (tab_w + tab_gap)
+            t_rect = pygame.Rect(tx, bar_y + bar_pad, tab_w, tab_h)
+            self.stats_tab_rects.append((t_rect, i))
+            is_active = (i == tab_idx)
+            is_hover = t_rect.collidepoint(mouse_pos)
+            if is_active:
+                pygame.draw.rect(self.screen, theme.SURFACE_PILL_ACTIVE, t_rect, border_radius=6)
+                txt_col = theme.ACCENT_GOLD
+                font = self.font_mgr.font_nav_bold
+            elif is_hover:
+                pygame.draw.rect(self.screen, theme.SURFACE_PILL_HOVER, t_rect, border_radius=6)
+                txt_col = theme.TEXT_PRIMARY
+                font = self.font_nav_font if hasattr(self, "font_nav_font") else self.font_mgr.font_nav
+            else:
+                txt_col = theme.TEXT_MUTED
+                font = self.font_mgr.font_nav
+            t_surf = font.render(t_name, True, txt_col)
+            self.screen.blit(t_surf, t_surf.get_rect(center=t_rect.center))
 
-        # Summary row
-        box_w, box_h = 216, 86
+        content_w = min(920, sw - 80)
+        content_x = center_x - content_w // 2
+        content_y = 138
+
+        if tab_idx == 0:
+            self._draw_stats_overview_tab(stats, content_x, content_y, content_w, sh, mouse_pos)
+        elif tab_idx == 1:
+            self._draw_stats_heatmap_tab(stats, content_x, content_y, content_w, sh, keyboard_view)
+        else:
+            self._draw_stats_history_tab(stats, content_x, content_y, content_w, sh)
+
+        # Footer
+        back_surf = self.font_mgr.font_small.render(
+            "←/→ switch tab   ·   esc / backspace  return to main menu", True, theme.TEXT_MUTED
+        )
+        self.screen.blit(back_surf, back_surf.get_rect(center=(center_x, sh - 28)))
+
+    def _draw_stats_overview_tab(self, stats, x, y, w, sh, mouse_pos):
+        """Overview tab: KPI cards, WPM & Accuracy trend chart, and top mistyped keys."""
+        # 3 Summary KPI tiles
+        gap = 16
+        box_w = (w - gap * 2) // 3
+        box_h = 84
         box_data = [
-            ("TESTS RUN",     str(stats["total_tests"])),
-            ("AVG / TOP WPM", f"{stats['avg_wpm']} / {stats['top_wpm']}"),
-            ("AVG ACCURACY",  f"{stats['avg_acc']}%"),
+            ("TESTS RUN",     str(stats["total_tests"]), theme.TEXT_PRIMARY),
+            ("AVG / TOP WPM", f"{stats['avg_wpm']} / {stats['top_wpm']}", theme.ACCENT_GOLD),
+            ("AVG ACCURACY",  f"{stats['avg_acc']}%", theme.SUCCESS_FG),
         ]
-        total_boxes_w = len(box_data) * box_w + (len(box_data) - 1) * 16
-        boxes_x = center_x - total_boxes_w // 2
-        for b_idx, (b_label, b_val) in enumerate(box_data):
-            bx = boxes_x + b_idx * (box_w + 16)
+        for b_idx, (b_label, b_val, b_col) in enumerate(box_data):
+            bx = x + b_idx * (box_w + gap)
             b_rect = pygame.Rect(bx, y, box_w, box_h)
             pygame.draw.rect(self.screen, theme.SURFACE_CARD, b_rect, border_radius=theme.RADIUS_MD)
             pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, b_rect, width=1, border_radius=theme.RADIUS_MD)
             l_surf = self.font_mgr.font_small.render(b_label, True, theme.TEXT_MUTED)
-            self.screen.blit(l_surf, (bx + 16, y + 14))
-            v_surf = self.font_mgr.font_heading.render(b_val, True, theme.ACCENT_GOLD)
-            self.screen.blit(v_surf, (bx + 16, y + 42))
+            self.screen.blit(l_surf, (bx + 18, y + 14))
+            v_surf = self.font_mgr.font_heading.render(b_val, True, b_col)
+            self.screen.blit(v_surf, (bx + 18, y + 40))
 
-        y += box_h + 24
+        # Trend Chart Card
+        chart_y = y + box_h + 20
+        chart_h = max(220, sh - chart_y - 148)
+        chart_rect = pygame.Rect(x, chart_y, w, chart_h)
+        pygame.draw.rect(self.screen, theme.SURFACE_CARD, chart_rect, border_radius=theme.RADIUS_MD)
+        pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, chart_rect, width=1, border_radius=theme.RADIUS_MD)
 
-        # Top errors
-        err_box = pygame.Rect(center_x - 340, y, 680, 72)
+        hdr = self.font_mgr.font_small.render("WPM & ACCURACY TREND", True, theme.TEXT_MUTED)
+        self.screen.blit(hdr, (x + 18, chart_y + 14))
+
+        # Series legend in top-right of chart card
+        wpm_lbl = self.font_mgr.font_small.render("WPM", True, theme.ACCENT_GOLD)
+        acc_lbl = self.font_mgr.font_small.render("ACC %", True, theme.SUCCESS_FG)
+        leg_x = x + w - 20
+        self.screen.blit(acc_lbl, acc_lbl.get_rect(midright=(leg_x, chart_y + 20)))
+        pygame.draw.line(self.screen, theme.SUCCESS_FG, (leg_x - acc_lbl.get_width() - 18, chart_y + 20), (leg_x - acc_lbl.get_width() - 6, chart_y + 20), 2)
+        wpm_right = leg_x - acc_lbl.get_width() - 36
+        self.screen.blit(wpm_lbl, wpm_lbl.get_rect(midright=(wpm_right, chart_y + 20)))
+        pygame.draw.line(self.screen, theme.ACCENT_GOLD, (wpm_right - wpm_lbl.get_width() - 18, chart_y + 20), (wpm_right - wpm_lbl.get_width() - 6, chart_y + 20), 2)
+
+        chart_tests = stats.get("chart_tests", [])
+        plot_rect = pygame.Rect(x + 52, chart_y + 44, w - 92, chart_h - 70)
+        if len(chart_tests) >= 2:
+            self._draw_trend_chart(chart_tests, plot_rect, mouse_pos)
+        else:
+            empty_txt = "Complete at least 2 sessions to plot your WPM & accuracy trend."
+            e_surf = self.font_mgr.font_nav.render(empty_txt, True, theme.TEXT_MUTED)
+            self.screen.blit(e_surf, e_surf.get_rect(center=plot_rect.center))
+
+        # Most Mistyped Keys Card
+        err_y = chart_y + chart_h + 18
+        err_box = pygame.Rect(x, err_y, w, 68)
         pygame.draw.rect(self.screen, theme.SURFACE_CARD, err_box, border_radius=theme.RADIUS_MD)
         pygame.draw.rect(self.screen, theme.BORDER_ERROR, err_box, width=1, border_radius=theme.RADIUS_MD)
         err_title_surf = self.font_mgr.font_small.render("MOST MISTYPED KEYS", True, theme.ERROR_FG)
-        self.screen.blit(err_title_surf, (center_x - 324, y + 12))
-        if stats["top_errors"]:
-            err_str = "    ".join([f"'{t}': {c}x" for t, c in stats["top_errors"][:6]])
+        self.screen.blit(err_title_surf, (x + 18, err_y + 12))
+
+        top_errors = stats.get("top_errors", [])
+        if top_errors:
+            px = x + 18
+            py = err_y + 34
+            for k, cnt in top_errors[:8]:
+                pill_surf = self.font_mgr.font_small.render(f"{k}  {cnt}x", True, theme.TEXT_PRIMARY)
+                pw = pill_surf.get_width() + 16
+                p_rect = pygame.Rect(px, py, pw, 22)
+                if p_rect.right > x + w - 16:
+                    break
+                pygame.draw.rect(self.screen, theme.ERROR_BG, p_rect, border_radius=5)
+                pygame.draw.rect(self.screen, theme.BORDER_ERROR, p_rect, width=1, border_radius=5)
+                self.screen.blit(pill_surf, pill_surf.get_rect(center=p_rect.center))
+                px += pw + 8
         else:
-            err_str = "No mistyped keys recorded yet."
-        err_val_surf = self.font_mgr.font_nav.render(err_str, True, theme.TEXT_PRIMARY)
-        self.screen.blit(err_val_surf, (center_x - 324, y + 38))
-        y += 96
+            err_val_surf = self.font_mgr.font_nav.render("No mistyped keys recorded yet.", True, theme.TEXT_MUTED)
+            self.screen.blit(err_val_surf, (x + 18, err_y + 34))
 
-        # Recent sessions
-        rec_title = self.font_mgr.font_label_bold.render("RECENT SESSIONS", True, theme.TEXT_SECONDARY)
-        self.screen.blit(rec_title, rec_title.get_rect(center=(center_x, y + 8)))
-        pygame.draw.line(self.screen, theme.BORDER_SUBTLE, (center_x - 340, y + 26), (center_x + 340, y + 26), 1)
-        y += 40
+    def _draw_trend_chart(self, sessions, plot_rect, mouse_pos):
+        """Render native Pygame WPM + Accuracy line chart with subtle area fill and hover tooltip."""
+        wpms = [float(s.get("wpm", 0.0)) for s in sessions]
+        accs = [float(s.get("accuracy", 100.0)) for s in sessions]
+        max_wpm = max(max(wpms, default=10.0) * 1.15, 20.0)
+        n = len(sessions)
 
-        recent_tests = stats.get("recent_tests", [])[:8]
+        # Horizontal gridlines (4 levels)
+        for i in range(4):
+            gy = plot_rect.bottom - int((i / 3.0) * plot_rect.height)
+            pygame.draw.line(self.screen, theme.BORDER_SUBTLE, (plot_rect.left, gy), (plot_rect.right, gy), 1)
+            w_val = int(round((i / 3.0) * max_wpm))
+            wl = self.font_mgr.font_small.render(str(w_val), True, theme.TEXT_DIM)
+            self.screen.blit(wl, wl.get_rect(midright=(plot_rect.left - 8, gy)))
+            a_val = int(round((i / 3.0) * 100))
+            al = self.font_mgr.font_small.render(f"{a_val}%", True, theme.TEXT_DIM)
+            self.screen.blit(al, al.get_rect(midleft=(plot_rect.right + 8, gy)))
+
+        def pt_for(idx, val, max_v):
+            px = plot_rect.left + int((idx / max(1, n - 1)) * plot_rect.width)
+            py = plot_rect.bottom - int((max(0.0, min(max_v, val)) / max_v) * plot_rect.height)
+            return (px, py)
+
+        wpm_pts = [pt_for(i, v, max_wpm) for i, v in enumerate(wpms)]
+        acc_pts = [pt_for(i, v, 100.0) for i, v in enumerate(accs)]
+
+        # Subtle warm-gold area fill under WPM curve
+        area_surf = pygame.Surface((plot_rect.width + 2, plot_rect.height + 2), pygame.SRCALPHA)
+        poly = [(p[0] - plot_rect.left, p[1] - plot_rect.top) for p in wpm_pts]
+        poly.append((wpm_pts[-1][0] - plot_rect.left, plot_rect.height))
+        poly.append((wpm_pts[0][0] - plot_rect.left, plot_rect.height))
+        pygame.draw.polygon(area_surf, (226, 183, 20, 26), poly)
+        self.screen.blit(area_surf, (plot_rect.left, plot_rect.top))
+
+        # Lines
+        pygame.draw.aalines(self.screen, theme.SUCCESS_FG, False, acc_pts)
+        pygame.draw.aalines(self.screen, theme.ACCENT_GOLD, False, wpm_pts)
+
+        # Hover detection
+        hovered_idx = None
+        if plot_rect.inflate(24, 24).collidepoint(mouse_pos):
+            best_d = 99999
+            for i, p in enumerate(wpm_pts):
+                d = abs(mouse_pos[0] - p[0])
+                if d < best_d:
+                    best_d = d
+                    hovered_idx = i
+
+        for i, (wp, ap) in enumerate(zip(wpm_pts, acc_pts)):
+            if i == hovered_idx:
+                pygame.draw.line(self.screen, theme.BORDER_HOVER, (wp[0], plot_rect.top), (wp[0], plot_rect.bottom), 1)
+                pygame.draw.circle(self.screen, theme.SUCCESS_FG, ap, 4)
+                pygame.draw.circle(self.screen, theme.ACCENT_GOLD, wp, 5)
+            else:
+                pygame.draw.circle(self.screen, theme.ACCENT_GOLD, wp, 3)
+
+        # Tooltip on hover
+        if hovered_idx is not None:
+            s = sessions[hovered_idx]
+            ts = s.get("timestamp", "")[-14:]
+            w_s = f"{s.get('wpm', 0.0):.1f} wpm"
+            a_s = f"{s.get('accuracy', 100.0):.1f}%"
+            tip_txt = f"{w_s}  ·  {a_s}  ·  {ts}"
+            tip_surf = self.font_mgr.font_small.render(tip_txt, True, theme.TEXT_PRIMARY)
+            tw, th = tip_surf.get_width() + 18, 26
+            anchor_x = wpm_pts[hovered_idx][0]
+            tx = max(plot_rect.left, min(plot_rect.right - tw, anchor_x - tw // 2))
+            ty = max(plot_rect.top, wpm_pts[hovered_idx][1] - th - 12)
+            t_rect = pygame.Rect(tx, ty, tw, th)
+            pygame.draw.rect(self.screen, theme.SURFACE_OVERLAY, t_rect, border_radius=6)
+            pygame.draw.rect(self.screen, theme.BORDER_ACCENT, t_rect, width=1, border_radius=6)
+            self.screen.blit(tip_surf, tip_surf.get_rect(center=t_rect.center))
+
+    def _draw_stats_heatmap_tab(self, stats, x, y, w, sh, keyboard_view):
+        """Heatmap tab: read-only ANSI keyboard tinted by historical error counts."""
+        card_h = max(360, sh - y - 130)
+        card_rect = pygame.Rect(x, y, w, card_h)
+        pygame.draw.rect(self.screen, theme.SURFACE_CARD, card_rect, border_radius=theme.RADIUS_MD)
+        pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, card_rect, width=1, border_radius=theme.RADIUS_MD)
+
+        hdr = self.font_mgr.font_small.render("HISTORICAL KEY ERROR HEATMAP", True, theme.TEXT_MUTED)
+        self.screen.blit(hdr, hdr.get_rect(center=(x + w // 2, y + 20)))
+
+        if keyboard_view is not None:
+            keyboard_view.draw(
+                area_x=x + 24,
+                area_y=y + 38,
+                area_w=w - 48,
+                area_h=card_h - 56,
+                heatmap_counts=stats.get("error_counts", {}),
+            )
+
+        # Compact top-keys breakdown bar underneath
+        top_y = y + card_h + 16
+        top_errors = stats.get("top_errors", [])
+        if top_errors:
+            label = self.font_mgr.font_small.render("FOCUS KEYS:", True, theme.ERROR_FG)
+            px = x + 4
+            self.screen.blit(label, (px, top_y + 4))
+            px += label.get_width() + 14
+            for k, cnt in top_errors[:8]:
+                pill_surf = self.font_mgr.font_small.render(f"{k}  {cnt}x", True, theme.TEXT_PRIMARY)
+                pw = pill_surf.get_width() + 16
+                p_rect = pygame.Rect(px, top_y, pw, 24)
+                if p_rect.right > x + w:
+                    break
+                pygame.draw.rect(self.screen, theme.ERROR_BG, p_rect, border_radius=5)
+                pygame.draw.rect(self.screen, theme.BORDER_ERROR, p_rect, width=1, border_radius=5)
+                self.screen.blit(pill_surf, pill_surf.get_rect(center=p_rect.center))
+                px += pw + 8
+        else:
+            no_surf = self.font_mgr.font_nav.render("No error data yet — complete a session to populate the heatmap.", True, theme.TEXT_MUTED)
+            self.screen.blit(no_surf, no_surf.get_rect(center=(x + w // 2, top_y + 12)))
+
+    def _draw_stats_history_tab(self, stats, x, y, w, sh):
+        """History tab: clean table of up to 12 most recent sessions."""
+        card_h = max(360, sh - y - 62)
+        card_rect = pygame.Rect(x, y, w, card_h)
+        pygame.draw.rect(self.screen, theme.SURFACE_CARD, card_rect, border_radius=theme.RADIUS_MD)
+        pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, card_rect, width=1, border_radius=theme.RADIUS_MD)
+
+        col_x = {
+            "ts": x + 24,
+            "wpm": x + 310,
+            "acc": x + 440,
+            "mode": x + 575,
+            "err": x + 760,
+        }
+        hy = y + 18
+        for key, label in [("ts", "DATE / TIME"), ("wpm", "WPM"), ("acc", "ACC"), ("mode", "MODE"), ("err", "ERRORS")]:
+            h_surf = self.font_mgr.font_small.render(label, True, theme.TEXT_MUTED)
+            self.screen.blit(h_surf, (col_x[key], hy))
+
+        pygame.draw.line(self.screen, theme.BORDER_SUBTLE, (x + 18, hy + 24), (x + w - 18, hy + 24), 1)
+
+        recent_tests = stats.get("recent_tests", [])
+        ry = hy + 34
+        row_h = 34
         if recent_tests:
-            for r_test in recent_tests:
+            for i, r_test in enumerate(recent_tests):
+                if ry + row_h > y + card_h - 10:
+                    break
+                if i % 2 == 1:
+                    pygame.draw.rect(
+                        self.screen, theme.SURFACE_PILL,
+                        pygame.Rect(x + 12, ry - 4, w - 24, row_h - 2),
+                        border_radius=5
+                    )
                 ts = r_test.get("timestamp", "N/A")
-                wpm = r_test.get("wpm", 0.0)
-                acc = r_test.get("accuracy", 100.0)
+                wpm = float(r_test.get("wpm", 0.0))
+                acc = float(r_test.get("accuracy", 100.0))
                 cat = r_test.get("test_category", "time")
                 tgt = r_test.get("target_val", 0)
-                tgt_str = f"{tgt}s" if cat == "time" else f"{tgt}w"
-                r_str = f"{ts}    WPM: {wpm:<6.1f}  ACC: {acc:<5.1f}%  [{cat.upper()} {tgt_str}]"
-                r_surf = self.font_mgr.font_nav.render(r_str, True, theme.TEXT_PRIMARY)
-                self.screen.blit(r_surf, r_surf.get_rect(centerx=center_x, y=y))
-                y += 24
-        else:
-            no_surf = self.font_mgr.font_nav.render("No session logs yet. Complete a test to record stats.", True, theme.TEXT_MUTED)
-            self.screen.blit(no_surf, no_surf.get_rect(center=(center_x, y + 10)))
+                errs = r_test.get("errors", 0)
+                mode_str = f"{cat.upper()} {tgt}{'s' if cat == 'time' else 'w'}" if tgt else "LEGACY"
 
-        # Footer
-        back_surf = self.font_mgr.font_small.render("esc / backspace  —  return to main menu", True, theme.TEXT_MUTED)
-        self.screen.blit(back_surf, back_surf.get_rect(center=(center_x, sh - 34)))
+                self.screen.blit(self.font_mgr.font_nav.render(ts, True, theme.TEXT_SECONDARY), (col_x["ts"], ry + 2))
+                self.screen.blit(self.font_mgr.font_nav_bold.render(f"{wpm:.1f}", True, theme.ACCENT_GOLD), (col_x["wpm"], ry + 2))
+                self.screen.blit(self.font_mgr.font_nav.render(f"{acc:.1f}%", True, theme.SUCCESS_FG if acc >= 95 else theme.TEXT_PRIMARY), (col_x["acc"], ry + 2))
+                self.screen.blit(self.font_mgr.font_nav.render(mode_str, True, theme.TEXT_MUTED), (col_x["mode"], ry + 2))
+                self.screen.blit(self.font_mgr.font_nav.render(str(errs), True, theme.ERROR_FG if errs > 0 else theme.TEXT_MUTED), (col_x["err"], ry + 2))
+                ry += row_h
+        else:
+            no_surf = self.font_mgr.font_nav.render("No session logs yet. Complete a session to record stats.", True, theme.TEXT_MUTED)
+            self.screen.blit(no_surf, no_surf.get_rect(center=card_rect.center))
 
     # ─────────────────────────────────────────────────────────────────────────
     # LESSONS PLACEHOLDER SCREEN
@@ -1097,7 +1325,7 @@ class Renderer:
             return
 
         center_x = screen_w // 2
-        card_w, card_h = 640, 380
+        card_w, card_h = 680, 446
         card_x = center_x - card_w // 2
         card_y = (screen_h - card_h) // 2
 
@@ -1105,7 +1333,7 @@ class Renderer:
         pygame.draw.rect(self.screen, theme.SURFACE_CARD, card_rect, border_radius=theme.RADIUS_LG)
         pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, card_rect, width=1, border_radius=theme.RADIUS_LG)
 
-        y = card_y + 38
+        y = card_y + 34
         title_surf = self.font_mgr.font_heading.render("RESULTS", True, theme.ACCENT_GOLD)
         self.screen.blit(title_surf, title_surf.get_rect(center=(center_x, y)))
 
@@ -1121,48 +1349,96 @@ class Renderer:
             ("ACC",  acc_val,  theme.TEXT_PRIMARY),
             ("TIME", time_val, theme.TEXT_SECONDARY),
         ]
-        tile_w, tile_h = 132, 76
+        tile_w, tile_h = 142, 72
         tile_gap = 14
         tiles_total_w = len(tiles) * tile_w + (len(tiles) - 1) * tile_gap
         tx = center_x - tiles_total_w // 2
-        ty = card_y + 78
+        ty = card_y + 68
 
         for lbl, val, col in tiles:
             t_rect = pygame.Rect(tx, ty, tile_w, tile_h)
             pygame.draw.rect(self.screen, theme.SURFACE_PILL, t_rect, border_radius=theme.RADIUS_MD)
             pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, t_rect, width=1, border_radius=theme.RADIUS_MD)
             l_surf = self.font_mgr.font_small.render(lbl, True, theme.TEXT_MUTED)
-            self.screen.blit(l_surf, l_surf.get_rect(center=(t_rect.centerx, ty + 20)))
+            self.screen.blit(l_surf, l_surf.get_rect(center=(t_rect.centerx, ty + 18)))
             v_surf = self.font_mgr.font_heading.render(val, True, col)
-            self.screen.blit(v_surf, v_surf.get_rect(center=(t_rect.centerx, ty + 48)))
+            self.screen.blit(v_surf, v_surf.get_rect(center=(t_rect.centerx, ty + 46)))
             tx += tile_w + tile_gap
 
-        # Mistyped keys summary
-        err_y = ty + tile_h + 26
-        if engine.error_map:
-            err_title = self.font_mgr.font_small.render("TOP MISTYPED KEYS", True, theme.ERROR_FG)
-            self.screen.blit(err_title, err_title.get_rect(center=(center_x, err_y)))
-            err_y += 22
+        # WPM Sparkline box
+        spark_y = ty + tile_h + 16
+        spark_rect = pygame.Rect(card_x + 36, spark_y, card_w - 72, 78)
+        pygame.draw.rect(self.screen, theme.SURFACE_PILL, spark_rect, border_radius=theme.RADIUS_MD)
+        pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, spark_rect, width=1, border_radius=theme.RADIUS_MD)
+        s_lbl = self.font_mgr.font_small.render("WPM PACE", True, theme.TEXT_MUTED)
+        self.screen.blit(s_lbl, (spark_rect.left + 12, spark_rect.top + 8))
 
-            top_errors = sorted(engine.error_map.items(), key=lambda item: sum(item[1].values()), reverse=True)[:3]
-            for target, pressed_dict in top_errors:
-                pressed_str = ", ".join([f"'{k}': {v}x" for k, v in pressed_dict.items()])
-                err_line = f"'{target}'  ->  {pressed_str}"
-                el_surf = self.font_mgr.font_nav.render(err_line, True, theme.TEXT_SECONDARY)
-                self.screen.blit(el_surf, el_surf.get_rect(center=(center_x, err_y)))
-                err_y += 22
+        wpm_hist = getattr(engine, "wpm_history", [])
+        if len(wpm_hist) >= 2:
+            sp_plot = pygame.Rect(spark_rect.left + 16, spark_rect.top + 28, spark_rect.width - 32, spark_rect.height - 38)
+            peak = max(max(wpm_hist), 10.0)
+            pts = [
+                (
+                    sp_plot.left + int((i / (len(wpm_hist) - 1)) * sp_plot.width),
+                    sp_plot.bottom - int((v / peak) * sp_plot.height),
+                )
+                for i, v in enumerate(wpm_hist)
+            ]
+            area_s = pygame.Surface((sp_plot.width + 2, sp_plot.height + 2), pygame.SRCALPHA)
+            poly = [(p[0] - sp_plot.left, p[1] - sp_plot.top) for p in pts]
+            poly.append((pts[-1][0] - sp_plot.left, sp_plot.height))
+            poly.append((pts[0][0] - sp_plot.left, sp_plot.height))
+            pygame.draw.polygon(area_s, (226, 183, 20, 32), poly)
+            self.screen.blit(area_s, (sp_plot.left, sp_plot.top))
+            pygame.draw.aalines(self.screen, theme.ACCENT_GOLD, False, pts)
+            pk_surf = self.font_mgr.font_small.render(f"peak {int(round(peak))}", True, theme.ACCENT_GOLD_DIM)
+            self.screen.blit(pk_surf, pk_surf.get_rect(topright=(spark_rect.right - 12, spark_rect.top + 8)))
         else:
+            flat_surf = self.font_mgr.font_small.render("short session — pace curve available on longer runs", True, theme.TEXT_DIM)
+            self.screen.blit(flat_surf, flat_surf.get_rect(center=(spark_rect.centerx, spark_rect.centery + 8)))
+
+        # Mistyped keys summary
+        err_y = spark_rect.bottom + 18
+        has_weak_keys = False
+        if engine.error_map:
+            top_errors = sorted(
+                [(k, d) for k, d in engine.error_map.items() if k != "[overflow]"],
+                key=lambda item: sum(item[1].values()),
+                reverse=True,
+            )[:3]
+            if top_errors:
+                has_weak_keys = True
+                err_title = self.font_mgr.font_small.render("TOP MISTYPED KEYS", True, theme.ERROR_FG)
+                self.screen.blit(err_title, err_title.get_rect(center=(center_x, err_y)))
+                err_y += 22
+                for target, pressed_dict in top_errors:
+                    pressed_str = ", ".join([f"'{k}': {v}x" for k, v in pressed_dict.items()])
+                    err_line = f"'{target}'  ->  {pressed_str}"
+                    el_surf = self.font_mgr.font_nav.render(err_line, True, theme.TEXT_SECONDARY)
+                    self.screen.blit(el_surf, el_surf.get_rect(center=(center_x, err_y)))
+                    err_y += 22
+        if not has_weak_keys:
             perf_surf = self.font_mgr.font_nav.render("Flawless run — zero mistyped keys.", True, theme.SUCCESS_FG)
-            self.screen.blit(perf_surf, perf_surf.get_rect(center=(center_x, err_y + 18)))
+            self.screen.blit(perf_surf, perf_surf.get_rect(center=(center_x, err_y + 22)))
 
         # Clickable action buttons
-        btn_y = card_y + card_h - 62
-        buttons = [
-            ("Restart  [Enter]", "restart", True),
-            ("Main Menu",        "menu",    False),
-        ]
-        btn_w, btn_h, btn_gap = 190, 38, 16
-        bx = center_x - (btn_w * 2 + btn_gap) // 2
+        btn_y = card_y + card_h - 58
+        if has_weak_keys:
+            buttons = [
+                ("Practice Weak Keys", "weak_keys", False),
+                ("Restart  [Enter]",   "restart",   True),
+                ("Main Menu",          "menu",      False),
+            ]
+            btn_w, btn_h, btn_gap = 192, 38, 12
+        else:
+            buttons = [
+                ("Restart  [Enter]", "restart", True),
+                ("Main Menu",        "menu",    False),
+            ]
+            btn_w, btn_h, btn_gap = 196, 38, 16
+
+        total_bw = len(buttons) * btn_w + (len(buttons) - 1) * btn_gap
+        bx = center_x - total_bw // 2
         for label, action, is_primary in buttons:
             b_rect = pygame.Rect(bx, btn_y, btn_w, btn_h)
             self.results_button_rects.append((b_rect, action))
@@ -1173,7 +1449,7 @@ class Renderer:
                 pygame.draw.rect(self.screen, bg, b_rect, border_radius=8)
             else:
                 bg = theme.SURFACE_CARD_HOVER if is_hover else theme.SURFACE_KEYCAP
-                fg = theme.TEXT_PRIMARY
+                fg = theme.ACCENT_GOLD_SOFT if (action == "weak_keys" and is_hover) else theme.TEXT_PRIMARY
                 pygame.draw.rect(self.screen, bg, b_rect, border_radius=8)
                 pygame.draw.rect(
                     self.screen,

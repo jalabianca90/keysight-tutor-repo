@@ -5,6 +5,7 @@ from engine import TypingEngine, GameState
 from renderer import Renderer
 from view import KeyboardView
 import settings_manager
+import stats_manager
 
 
 def reset_renderer_anims(renderer):
@@ -21,12 +22,12 @@ def _activate_home_item(idx, test_engine, practice_engine, renderer, keyboard_vi
     if idx == 0:  # Lessons
         return AppScreenState.LESSONS_MODE, True
     elif idx == 1:  # Practice
-        practice_engine.reset()
+        practice_engine.reset(target_error_keys=[])
         reset_renderer_anims(renderer)
-        keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
+        keyboard_view.clear_states()
         return AppScreenState.PRACTICE_MODE, True
     elif idx == 2:  # Evaluations
-        test_engine.reset()
+        test_engine.reset(target_error_keys=[])
         reset_renderer_anims(renderer)
         return AppScreenState.TYPING_TEST, True
     elif idx == 3:  # Stats
@@ -171,6 +172,16 @@ def main():
     settings_return_screen = AppScreenState.HOME_MENU
     settings_from_pause = False
 
+    stats_cache = None
+    stats_tab_idx = 0
+    STATS_TABS = 3
+
+    def open_stats():
+        nonlocal app_screen, stats_cache, stats_tab_idx
+        stats_cache = stats_manager.compute_stats_summary()
+        stats_tab_idx = 0
+        app_screen = AppScreenState.STATS_VIEW
+
     def open_settings(from_pause=False):
         nonlocal app_screen, settings_return_screen, settings_from_pause, settings_selected_idx
         settings_return_screen = app_screen
@@ -224,7 +235,9 @@ def main():
                     elif event.key in (pygame.K_DOWN, pygame.K_s):
                         home_selected_idx = (home_selected_idx + 1) % HOME_ITEMS
                     elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
-                        if home_selected_idx == 4:
+                        if home_selected_idx == 3:
+                            open_stats()
+                        elif home_selected_idx == 4:
                             open_settings(from_pause=False)
                         else:
                             app_screen, running = _activate_home_item(
@@ -235,6 +248,10 @@ def main():
                 elif app_screen == AppScreenState.STATS_VIEW:
                     if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
                         app_screen = AppScreenState.HOME_MENU
+                    elif event.key == pygame.K_LEFT:
+                        stats_tab_idx = (stats_tab_idx - 1) % STATS_TABS
+                    elif event.key in (pygame.K_RIGHT, pygame.K_TAB):
+                        stats_tab_idx = (stats_tab_idx + 1) % STATS_TABS
 
                 # ── SETTINGS VIEW ─────────────────────────────────────────────
                 elif app_screen == AppScreenState.SETTINGS_VIEW:
@@ -376,7 +393,9 @@ def main():
                     for rect, idx in renderer.home_item_rects:
                         if rect.collidepoint(mx, my):
                             home_selected_idx = idx
-                            if idx == 4:
+                            if idx == 3:
+                                open_stats()
+                            elif idx == 4:
                                 open_settings(from_pause=False)
                             else:
                                 app_screen, running = _activate_home_item(
@@ -387,6 +406,11 @@ def main():
                 elif app_screen == AppScreenState.STATS_VIEW:
                     if renderer.stats_back_rect and renderer.stats_back_rect.collidepoint(mx, my):
                         app_screen = AppScreenState.HOME_MENU
+                    else:
+                        for rect, t_idx in renderer.stats_tab_rects:
+                            if rect.collidepoint(mx, my):
+                                stats_tab_idx = t_idx
+                                break
 
                 elif app_screen == AppScreenState.SETTINGS_VIEW:
                     if renderer.settings_back_rect and renderer.settings_back_rect.collidepoint(mx, my):
@@ -451,7 +475,19 @@ def main():
                                     curr_eng.reset()
                                     reset_renderer_anims(renderer)
                                     if kb_arg is not None:
-                                        kb_arg.key_states = {k: 'default' for k in kb_arg.key_states}
+                                        kb_arg.clear_states()
+                                elif action == "weak_keys":
+                                    weak = [
+                                        k for k, _ in sorted(
+                                            [(k, d) for k, d in curr_eng.error_map.items() if k != "[overflow]"],
+                                            key=lambda item: sum(item[1].values()),
+                                            reverse=True,
+                                        )[:5]
+                                    ]
+                                    practice_engine.reset(target_error_keys=weak)
+                                    reset_renderer_anims(renderer)
+                                    keyboard_view.clear_states()
+                                    app_screen = AppScreenState.PRACTICE_MODE
                                 elif action == "menu":
                                     app_screen = AppScreenState.HOME_MENU
                                 break
@@ -501,6 +537,8 @@ def main():
             settings=settings,
             settings_selected_idx=settings_selected_idx,
             settings_from_pause=settings_from_pause,
+            stats_cache=stats_cache,
+            stats_tab_idx=stats_tab_idx,
         )
 
         pygame.display.flip()

@@ -78,16 +78,40 @@ class KeyboardView:
                 if now - self.key_timers[key] > self.flash_duration:
                     self.key_states[key] = 'default'
 
-    def draw(self, area_x=None, area_y=None, area_w=None, area_h=None):
+    def _lerp_color(self, c1, c2, t):
+        t = max(0.0, min(1.0, t))
+        return (
+            int(c1[0] + (c2[0] - c1[0]) * t),
+            int(c1[1] + (c2[1] - c1[1]) * t),
+            int(c1[2] + (c2[2] - c1[2]) * t),
+        )
+
+    def _heatmap_color(self, count, max_count):
+        if count <= 0 or max_count <= 0:
+            return (40, 52, 46)  # calm muted slate-green (clean key)
+        ratio = count / float(max_count)
+        if ratio < 0.5:
+            return self._lerp_color((64, 92, 56), (176, 134, 34), ratio / 0.5)
+        return self._lerp_color((176, 134, 34), (206, 66, 76), (ratio - 0.5) / 0.5)
+
+    def draw(self, area_x=None, area_y=None, area_w=None, area_h=None, heatmap_counts=None):
         sw, sh = self.screen.get_size()
         base_x = area_x if area_x is not None else int(sw * 0.08)
         base_y = area_y if area_y is not None else int(sh * 0.52)
         base_w = area_w if area_w is not None else int(sw * 0.84)
         base_h = area_h if area_h is not None else int(sh * 0.40)
 
-        self.update_states()
+        is_heatmap = heatmap_counts is not None
+        if not is_heatmap:
+            self.update_states()
 
-        legend_reserve = 26 if self.show_finger_zones else 0
+        max_err = max(
+            (v for k, v in (heatmap_counts or {}).items() if len(k) == 1),
+            default=0,
+        )
+
+        show_legend = is_heatmap or self.show_finger_zones
+        legend_reserve = 28 if show_legend else 0
         usable_h = max(120, base_h - legend_reserve)
         num_rows = 5
         gap = 6
@@ -125,9 +149,20 @@ class KeyboardView:
             h = max(22, int(key_unit_h - gap))
 
             state = self.key_states.get(key_id, 'default')
-            is_target = (key_id in self.target_keys)
+            is_target = (not is_heatmap) and (key_id in self.target_keys)
+            err_cnt = 0
 
-            if state in ('correct', 'wrong', 'pressed'):
+            if is_heatmap:
+                if len(key_id) == 1:
+                    err_cnt = heatmap_counts.get(key_id.upper(), 0)
+                    color = self._heatmap_color(err_cnt, max_err)
+                    border_color = theme.BORDER_HOVER if err_cnt > 0 else theme.BORDER_SUBTLE
+                    text_color = theme.TEXT_PRIMARY
+                else:
+                    color = theme.SURFACE_KEYCAP
+                    border_color = theme.BORDER_SUBTLE
+                    text_color = theme.TEXT_MUTED
+            elif state in ('correct', 'wrong', 'pressed'):
                 color = COLORS[f'key_{state}']
                 text_color = theme.TEXT_ON_ACCENT if state == 'correct' else theme.TEXT_PRIMARY
                 border_color = color
@@ -149,7 +184,7 @@ class KeyboardView:
             pygame.draw.rect(self.screen, border_color, rect, width=1, border_radius=7)
 
             # Subtle homing bars on F and J keys
-            if key_id in ('F', 'J'):
+            if (not is_heatmap) and key_id in ('F', 'J'):
                 bar_w = max(10, int(w * 0.28))
                 bar_rect = pygame.Rect(rect.centerx - bar_w // 2, rect.bottom - 7, bar_w, 2)
                 bar_col = theme.TEXT_ON_ACCENT if is_target else theme.TEXT_MUTED
@@ -157,11 +192,43 @@ class KeyboardView:
 
             use_font = key_font if len(label) == 1 else mod_font
             text_surf = use_font.render(label, True, text_color)
-            self.screen.blit(text_surf, text_surf.get_rect(center=rect.center))
+            if is_heatmap and err_cnt > 0:
+                self.screen.blit(text_surf, text_surf.get_rect(center=(rect.centerx, rect.centery - 6)))
+                cnt_surf = self.legend_font.render(str(err_cnt), True, (245, 240, 232))
+                self.screen.blit(cnt_surf, cnt_surf.get_rect(center=(rect.centerx, rect.bottom - 10)))
+            else:
+                self.screen.blit(text_surf, text_surf.get_rect(center=rect.center))
 
-        # Optional compact finger-zone legend strip
-        if self.show_finger_zones:
+        # Optional compact legend strip
+        if is_heatmap:
+            self._draw_heatmap_legend(int(origin_x + board_w / 2), int(deck_rect.bottom + 14), max_err)
+        elif self.show_finger_zones:
             self._draw_finger_legend(int(origin_x + board_w / 2), int(deck_rect.bottom + 14))
+
+    def _draw_heatmap_legend(self, center_x, center_y, max_err):
+        swatches = [
+            ("0 errors", (40, 52, 46)),
+            ("Low", (64, 92, 56)),
+            ("Medium", (176, 134, 34)),
+            (f"High ({max_err}x)" if max_err > 0 else "High", (206, 66, 76)),
+        ]
+        gap = 18
+        items = []
+        total_w = 0
+        for name, color in swatches:
+            t_surf = self.legend_font.render(name, True, theme.TEXT_MUTED)
+            item_w = 12 + 6 + t_surf.get_width()
+            items.append((name, color, t_surf, item_w))
+            total_w += item_w
+        total_w += gap * (len(items) - 1)
+
+        x = center_x - total_w // 2
+        for _, color, t_surf, item_w in items:
+            swatch = pygame.Rect(x, center_y - 5, 12, 10)
+            pygame.draw.rect(self.screen, color, swatch, border_radius=3)
+            pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, swatch, width=1, border_radius=3)
+            self.screen.blit(t_surf, t_surf.get_rect(midleft=(swatch.right + 6, center_y)))
+            x += item_w + gap
 
     def _draw_finger_legend(self, center_x, center_y):
         gap = 16
