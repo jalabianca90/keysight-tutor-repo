@@ -19,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Tabbed Stats Dashboard:** Segmented `Overview` · `Heatmap` · `History` navigation controllable via mouse click or `←`/`→`/`Tab`.
 - **WPM & Accuracy Trend Chart:** Native Pygame line/area chart on the Overview tab plotting up to 20 chronological sessions with gridlines and interactive hover tooltips.
 - **Keyboard Error Heatmap:** Read-only mode on `KeyboardView` tinting keys from calm slate-green (`0 errors`) through amber to coral-red, with per-key error count labels and legend.
+- **Live Session Heatmap (Practice Mode):** Toggleable real-time key heat indicator (`Settings` → **Live Heatmap** or Practice top bar **`heat`** pill). Uses a **colorblind-friendly growing, brightening border** (`1px` → `5px`) plus a proportional top heat meter bar instead of recoloring the whole keycap, so problem keys stay distinct from target and finger-zone fills.
+- **Visual Feedback Submenu (`Settings` → `Visual Feedback`):** Streamlined 8-row submenu holding independent, non-color-only feedback controls: **Live Heat Borders**, **Heat Bars**, **Correct Fade** (`80–600ms` release after `KEYUP`), **Wrong/Other Fade** (`0–320ms` release after `KEYUP`), **Pulse on Miss** (red pulse only after a miss, speeding up on consecutive misses), **Wrong-Key Shake** (now default `on`), and **Caret Style** (`line` / `block` / `underline`). Key press depth (2px dip) and flash sustain are now tied directly to physical key hold (`KEYUP`).
+- **Results Keyboard-First Navigation:** `←`/`→` select between **Weak Keys `[W]`**, **Restart `[Enter]`**, and **Main Menu `[M]`**, with a crisp outer focus ring and dedicated `W` / `M` / `Tab` shortcuts (still fully clickable with mouse hover sync).
+- **Accessibility & Navigation Principles:** Documented Colorblind-Friendly (never color alone) and Keyboard-First (+ Mouse-Friendly) design principles in [`plan.md`](plan.md).
 - **Session History Table:** Striped History tab displaying up to 12 most recent sessions (`DATE / TIME`, `WPM`, `ACC`, `MODE`, `ERRORS`).
 - **Results WPM Sparkline:** Per-second `wpm_history` sampling in `TypingEngine` rendered as a pace curve with peak readout on the Results card.
 - **Practice Weak Keys:** Clickable Results button launching Practice Mode weighted toward the session's top mistyped characters (`target_error_keys`).
@@ -27,6 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 - **Stats Aggregation:** `stats_manager.compute_stats_summary()` now normalizes single-character error keys to uppercase (merging legacy uppercase and newer lowercase logs) and excludes `[overflow]` from top focus keys.
 - **Targeted Practice Support:** `TypingEngine.reset(target_error_keys=...)` now passes focused keys through to `WordGenerator.generate_block()`.
+- **Settings Navigation:** Pressing `Enter` in **Settings** now saves and returns to the previous screen instead of toggling the focused option (`←`/`→`/`Space` or click adjust values).
 
 ### Fixed
 - **BUG-003:** Cached `stats_manager.compute_stats_summary()` on entering `STATS_VIEW` instead of reading `session_logs.json` every frame at 60 FPS.

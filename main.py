@@ -74,27 +74,34 @@ def _apply_nav_click(action, value, engine, renderer, keyboard_view=None, settin
         if settings is not None:
             settings["finger_zones"] = keyboard_view.show_finger_zones
             settings_manager.save_settings(settings)
+    elif action == "heat" and keyboard_view is not None:
+        keyboard_view.show_live_heatmap = not keyboard_view.show_live_heatmap
+        if settings is not None:
+            settings["live_heatmap"] = keyboard_view.show_live_heatmap
+            settings_manager.save_settings(settings)
 
     if changed:
         engine.reset()
         reset_renderer_anims(renderer)
         if keyboard_view is not None:
-            keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
+            keyboard_view.clear_states()
 
 
 def _apply_settings_action(idx, direction, settings, test_engine, practice_engine, renderer, keyboard_view):
-    """Adjust a setting row. Returns True if the user chose to return/back out."""
-    if idx == 0:  # Zen Typing
+    """Adjust a main Settings row. Returns 'feedback' to open submenu, True to go back, else False."""
+    if idx == 0:  # Visual Feedback submenu
+        return "feedback"
+    elif idx == 1:  # Zen Typing
         settings["zen_typing"] = not settings.get("zen_typing", False)
         if not settings["zen_typing"]:
             renderer.zen_alpha = 255.0
         settings_manager.save_settings(settings)
-    elif idx == 1:  # Finger Zones
+    elif idx == 2:  # Finger Zones
         new_val = not settings.get("finger_zones", False)
         settings["finger_zones"] = new_val
         keyboard_view.show_finger_zones = new_val
         settings_manager.save_settings(settings)
-    elif idx == 2:  # Input Mode (Stop on Error first)
+    elif idx == 3:  # Input Mode (Stop on Error first)
         modes = [InputMode.MODE_A, InputMode.MODE_B, InputMode.MODE_C]
         curr = settings.get("default_input_mode", InputMode.MODE_A)
         ci = modes.index(curr) if curr in modes else 0
@@ -103,7 +110,7 @@ def _apply_settings_action(idx, direction, settings, test_engine, practice_engin
         settings_manager.save_settings(settings)
         test_engine.input_mode = new_mode
         practice_engine.input_mode = new_mode
-    elif idx == 3:  # Punctuation
+    elif idx == 4:  # Punctuation
         new_val = not settings.get("use_punctuation", False)
         settings["use_punctuation"] = new_val
         settings_manager.save_settings(settings)
@@ -113,7 +120,7 @@ def _apply_settings_action(idx, direction, settings, test_engine, practice_engin
         practice_engine.reset()
         reset_renderer_anims(renderer)
         keyboard_view.clear_states()
-    elif idx == 4:  # Numbers
+    elif idx == 5:  # Numbers
         new_val = not settings.get("use_numbers", False)
         settings["use_numbers"] = new_val
         settings_manager.save_settings(settings)
@@ -123,9 +130,85 @@ def _apply_settings_action(idx, direction, settings, test_engine, practice_engin
         practice_engine.reset()
         reset_renderer_anims(renderer)
         keyboard_view.clear_states()
-    elif idx == 5:  # Back / Return
+    elif idx == 6:  # Back / Return
         return True
     return False
+
+
+def _apply_feedback_settings_action(idx, direction, settings, keyboard_view):
+    """Adjust a Visual Feedback submenu row. Returns True to return to Settings."""
+    if idx == 0:  # Live Heat Borders
+        new_val = not settings.get("live_heatmap", False)
+        settings["live_heatmap"] = new_val
+        keyboard_view.show_live_heatmap = new_val
+    elif idx == 1:  # Heat Bars
+        new_val = not settings.get("heat_bars", False)
+        settings["heat_bars"] = new_val
+        keyboard_view.show_heat_bars = new_val
+    elif idx == 2:  # Correct Fade (ms after KEYUP)
+        steps = [80, 180, 280, 420, 600]
+        curr = int(settings.get("flash_release_ms", 280))
+        ci = steps.index(curr) if curr in steps else 2
+        new_val = steps[(ci + direction) % len(steps)]
+        settings["flash_release_ms"] = new_val
+        keyboard_view.flash_release_ms = new_val
+    elif idx == 3:  # Wrong/Other Fade (ms after KEYUP)
+        steps = [0, 60, 120, 200, 320]
+        curr = int(settings.get("other_flash_release_ms", 0))
+        ci = steps.index(curr) if curr in steps else 0
+        new_val = steps[(ci + direction) % len(steps)]
+        settings["other_flash_release_ms"] = new_val
+        keyboard_view.other_flash_release_ms = new_val
+    elif idx == 4:  # Pulse on Miss
+        settings["pulse_target"] = not settings.get("pulse_target", False)
+    elif idx == 5:  # Wrong-Key Shake
+        settings["error_shake"] = not settings.get("error_shake", True)
+    elif idx == 6:  # Caret Style
+        styles = ["line", "block", "underline"]
+        curr = settings.get("caret_style", "line")
+        ci = styles.index(curr) if curr in styles else 0
+        settings["caret_style"] = styles[(ci + direction) % len(styles)]
+    elif idx == 7:  # Back to Settings
+        return True
+    settings_manager.save_settings(settings)
+    return False
+
+
+def _pygame_key_to_keycap(key):
+    """Map a pygame key constant (used on KEYUP) to the matching KEYBOARD_LAYOUT key ID."""
+    special = {
+        pygame.K_SPACE: 'Space',
+        pygame.K_BACKSPACE: 'Backspace',
+        pygame.K_RETURN: 'Enter',
+        pygame.K_TAB: 'Tab',
+        pygame.K_CAPSLOCK: 'Caps',
+        pygame.K_LSHIFT: 'LShift',
+        pygame.K_RSHIFT: 'RShift',
+    }
+    if key in special:
+        return special[key]
+    name = pygame.key.name(key)
+    if len(name) == 1:
+        return name.upper()
+    return name
+
+
+def _get_results_actions(engine):
+    """Return ordered action ids currently shown on the Results modal."""
+    has_weak = any(k != "[overflow]" for k in engine.error_map.keys()) if engine.error_map else False
+    if has_weak:
+        return ["weak_keys", "restart", "menu"]
+    return ["restart", "menu"]
+
+
+def _extract_weak_keys(engine):
+    return [
+        k for k, _ in sorted(
+            [(k, d) for k, d in engine.error_map.items() if k != "[overflow]"],
+            key=lambda item: sum(item[1].values()),
+            reverse=True,
+        )[:5]
+    ]
 
 
 def main():
@@ -158,6 +241,10 @@ def main():
     renderer = Renderer(screen)
     keyboard_view = KeyboardView(screen)
     keyboard_view.show_finger_zones = settings.get("finger_zones", False)
+    keyboard_view.show_live_heatmap = settings.get("live_heatmap", False)
+    keyboard_view.show_heat_bars = settings.get("heat_bars", False)
+    keyboard_view.flash_release_ms = settings.get("flash_release_ms", 280)
+    keyboard_view.other_flash_release_ms = settings.get("other_flash_release_ms", 0)
 
     # ── Application State ─────────────────────────────────────────────────────
     app_screen = AppScreenState.HOME_MENU
@@ -168,9 +255,15 @@ def main():
     pause_selected_idx = 0
 
     settings_selected_idx = 0
-    SETTINGS_ITEMS = 6
+    SETTINGS_ITEMS = 7
     settings_return_screen = AppScreenState.HOME_MENU
     settings_from_pause = False
+
+    feedback_selected_idx = 0
+    FEEDBACK_ITEMS = 8
+
+    results_selected_idx = 0
+    last_seen_finished = False
 
     stats_cache = None
     stats_tab_idx = 0
@@ -220,11 +313,29 @@ def main():
                         if rect.collidepoint(mx, my):
                             settings_selected_idx = idx
                             break
+                elif app_screen == AppScreenState.FEEDBACK_SETTINGS_VIEW:
+                    for rect, idx in renderer.feedback_item_rects:
+                        if rect.collidepoint(mx, my):
+                            feedback_selected_idx = idx
+                            break
+                elif app_screen in (AppScreenState.TYPING_TEST, AppScreenState.PRACTICE_MODE) and not pause_open:
+                    curr_eng = test_engine if app_screen == AppScreenState.TYPING_TEST else practice_engine
+                    if curr_eng.state == GameState.FINISHED:
+                        for i, (rect, _) in enumerate(renderer.results_button_rects):
+                            if rect.collidepoint(mx, my):
+                                results_selected_idx = i
+                                break
                 elif pause_open:
                     for rect, idx in renderer.pause_item_rects:
                         if rect.collidepoint(mx, my):
                             pause_selected_idx = idx
                             break
+
+            elif event.type == pygame.KEYUP:
+                if app_screen == AppScreenState.PRACTICE_MODE:
+                    keycap = _pygame_key_to_keycap(event.key)
+                    if keycap:
+                        keyboard_view.release_key(keycap)
 
             elif event.type == pygame.KEYDOWN:
 
@@ -256,18 +367,44 @@ def main():
                 # ── SETTINGS VIEW ─────────────────────────────────────────────
                 elif app_screen == AppScreenState.SETTINGS_VIEW:
                     if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+                        settings_manager.save_settings(settings)
                         close_settings()
+                    elif event.key == pygame.K_RETURN:
+                        if settings_selected_idx == 0:
+                            feedback_selected_idx = 0
+                            app_screen = AppScreenState.FEEDBACK_SETTINGS_VIEW
+                        else:
+                            settings_manager.save_settings(settings)
+                            close_settings()
                     elif event.key in (pygame.K_UP, pygame.K_w):
                         settings_selected_idx = (settings_selected_idx - 1) % SETTINGS_ITEMS
                     elif event.key in (pygame.K_DOWN, pygame.K_s):
                         settings_selected_idx = (settings_selected_idx + 1) % SETTINGS_ITEMS
-                    elif event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_RETURN, pygame.K_SPACE):
-                        direction = 1 if event.key in (pygame.K_RIGHT, pygame.K_RETURN, pygame.K_SPACE) else -1
-                        if _apply_settings_action(
+                    elif event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_SPACE):
+                        direction = 1 if event.key in (pygame.K_RIGHT, pygame.K_SPACE) else -1
+                        res = _apply_settings_action(
                             settings_selected_idx, direction, settings,
                             test_engine, practice_engine, renderer, keyboard_view
-                        ):
+                        )
+                        if res == "feedback":
+                            feedback_selected_idx = 0
+                            app_screen = AppScreenState.FEEDBACK_SETTINGS_VIEW
+                        elif res is True:
                             close_settings()
+
+                # ── VISUAL FEEDBACK SUBMENU ───────────────────────────────────
+                elif app_screen == AppScreenState.FEEDBACK_SETTINGS_VIEW:
+                    if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_RETURN):
+                        settings_manager.save_settings(settings)
+                        app_screen = AppScreenState.SETTINGS_VIEW
+                    elif event.key in (pygame.K_UP, pygame.K_w):
+                        feedback_selected_idx = (feedback_selected_idx - 1) % FEEDBACK_ITEMS
+                    elif event.key in (pygame.K_DOWN, pygame.K_s):
+                        feedback_selected_idx = (feedback_selected_idx + 1) % FEEDBACK_ITEMS
+                    elif event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_SPACE):
+                        direction = 1 if event.key in (pygame.K_RIGHT, pygame.K_SPACE) else -1
+                        if _apply_feedback_settings_action(feedback_selected_idx, direction, settings, keyboard_view):
+                            app_screen = AppScreenState.SETTINGS_VIEW
 
                 # ── LESSONS MODE ──────────────────────────────────────────────
                 elif app_screen == AppScreenState.LESSONS_MODE:
@@ -318,10 +455,38 @@ def main():
                         elif not pause_open and app_screen == AppScreenState.TYPING_TEST:
                             test_engine.resume()
 
+                    elif test_engine.state == GameState.FINISHED:
+                        actions = _get_results_actions(test_engine)
+                        results_selected_idx = max(0, min(results_selected_idx, len(actions) - 1))
+                        if event.key == pygame.K_LEFT:
+                            results_selected_idx = (results_selected_idx - 1) % len(actions)
+                        elif event.key == pygame.K_RIGHT:
+                            results_selected_idx = (results_selected_idx + 1) % len(actions)
+                        elif event.key == pygame.K_TAB:
+                            test_engine.reset()
+                            reset_renderer_anims(renderer)
+                        elif event.key == pygame.K_w and "weak_keys" in actions:
+                            practice_engine.reset(target_error_keys=_extract_weak_keys(test_engine))
+                            reset_renderer_anims(renderer)
+                            keyboard_view.clear_states()
+                            app_screen = AppScreenState.PRACTICE_MODE
+                        elif event.key == pygame.K_m:
+                            app_screen = AppScreenState.HOME_MENU
+                        elif event.key == pygame.K_RETURN:
+                            act = actions[results_selected_idx]
+                            if act == "restart":
+                                test_engine.reset()
+                                reset_renderer_anims(renderer)
+                            elif act == "weak_keys":
+                                practice_engine.reset(target_error_keys=_extract_weak_keys(test_engine))
+                                reset_renderer_anims(renderer)
+                                keyboard_view.clear_states()
+                                app_screen = AppScreenState.PRACTICE_MODE
+                            elif act == "menu":
+                                app_screen = AppScreenState.HOME_MENU
+
                     else:
-                        if event.key == pygame.K_TAB or (
-                            event.key == pygame.K_RETURN and test_engine.state == GameState.FINISHED
-                        ):
+                        if event.key == pygame.K_TAB:
                             test_engine.reset()
                             reset_renderer_anims(renderer)
                         elif event.key == pygame.K_BACKSPACE:
@@ -329,7 +494,14 @@ def main():
                         elif event.key == pygame.K_SPACE:
                             test_engine.process_key("space")
                         elif event.unicode and len(event.unicode) == 1 and ord(event.unicode) >= 32:
+                            exp_c = None
+                            if test_engine.current_word_idx < len(test_engine.words):
+                                w_b = test_engine.words[test_engine.current_word_idx]
+                                if test_engine.current_char_idx < len(w_b.target_text):
+                                    exp_c = w_b.target_text[test_engine.current_char_idx]
                             test_engine.process_key(event.unicode)
+                            if exp_c is not None and event.unicode != exp_c:
+                                renderer.trigger_error_shake()
 
                 # ── PRACTICE MODE ─────────────────────────────────────────────
                 elif app_screen == AppScreenState.PRACTICE_MODE:
@@ -357,13 +529,41 @@ def main():
                         elif not pause_open and app_screen == AppScreenState.PRACTICE_MODE:
                             practice_engine.resume()
 
-                    else:
-                        if event.key == pygame.K_TAB or (
-                            event.key == pygame.K_RETURN and practice_engine.state == GameState.FINISHED
-                        ):
+                    elif practice_engine.state == GameState.FINISHED:
+                        actions = _get_results_actions(practice_engine)
+                        results_selected_idx = max(0, min(results_selected_idx, len(actions) - 1))
+                        if event.key == pygame.K_LEFT:
+                            results_selected_idx = (results_selected_idx - 1) % len(actions)
+                        elif event.key == pygame.K_RIGHT:
+                            results_selected_idx = (results_selected_idx + 1) % len(actions)
+                        elif event.key == pygame.K_TAB:
                             practice_engine.reset()
                             reset_renderer_anims(renderer)
-                            keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
+                            keyboard_view.clear_states()
+                        elif event.key == pygame.K_w and "weak_keys" in actions:
+                            practice_engine.reset(target_error_keys=_extract_weak_keys(practice_engine))
+                            reset_renderer_anims(renderer)
+                            keyboard_view.clear_states()
+                        elif event.key == pygame.K_m:
+                            app_screen = AppScreenState.HOME_MENU
+                        elif event.key == pygame.K_RETURN:
+                            act = actions[results_selected_idx]
+                            if act == "restart":
+                                practice_engine.reset()
+                                reset_renderer_anims(renderer)
+                                keyboard_view.clear_states()
+                            elif act == "weak_keys":
+                                practice_engine.reset(target_error_keys=_extract_weak_keys(practice_engine))
+                                reset_renderer_anims(renderer)
+                                keyboard_view.clear_states()
+                            elif act == "menu":
+                                app_screen = AppScreenState.HOME_MENU
+
+                    else:
+                        if event.key == pygame.K_TAB:
+                            practice_engine.reset()
+                            reset_renderer_anims(renderer)
+                            keyboard_view.clear_states()
                         elif event.key == pygame.K_BACKSPACE:
                             practice_engine.process_key("backspace")
                             keyboard_view.set_key_state('Backspace', 'pressed')
@@ -372,17 +572,20 @@ def main():
                             keyboard_view.set_key_state('Space', 'pressed')
                         elif event.unicode and len(event.unicode) == 1 and ord(event.unicode) >= 32:
                             char = event.unicode
-                            practice_engine.process_key(char)
+                            expected_char = None
                             if practice_engine.current_word_idx < len(practice_engine.words):
-                                word = practice_engine.words[practice_engine.current_word_idx]
-                                ci = practice_engine.current_char_idx - 1
-                                if 0 <= ci < len(word.chars):
-                                    if word.chars[ci].state == CharState.CORRECT:
-                                        keyboard_view.set_key_state(char, 'correct')
-                                    else:
-                                        keyboard_view.set_key_state(char, 'wrong')
-                                else:
-                                    keyboard_view.set_key_state(char, 'pressed')
+                                w_before = practice_engine.words[practice_engine.current_word_idx]
+                                if practice_engine.current_char_idx < len(w_before.target_text):
+                                    expected_char = w_before.target_text[practice_engine.current_char_idx]
+
+                            practice_engine.process_key(char)
+
+                            if expected_char is not None:
+                                is_hit = (char == expected_char)
+                                keyboard_view.record_key_heat(expected_char, is_hit)
+                                keyboard_view.set_key_state(char, 'correct' if is_hit else 'wrong')
+                                if not is_hit:
+                                    renderer.trigger_error_shake()
                             else:
                                 keyboard_view.set_key_state(char, 'pressed')
 
@@ -419,11 +622,26 @@ def main():
                         for rect, idx in renderer.settings_item_rects:
                             if rect.collidepoint(mx, my):
                                 settings_selected_idx = idx
-                                if _apply_settings_action(
+                                res = _apply_settings_action(
                                     idx, 1, settings,
                                     test_engine, practice_engine, renderer, keyboard_view
-                                ):
+                                )
+                                if res == "feedback":
+                                    feedback_selected_idx = 0
+                                    app_screen = AppScreenState.FEEDBACK_SETTINGS_VIEW
+                                elif res is True:
                                     close_settings()
+                                break
+
+                elif app_screen == AppScreenState.FEEDBACK_SETTINGS_VIEW:
+                    if renderer.feedback_back_rect and renderer.feedback_back_rect.collidepoint(mx, my):
+                        app_screen = AppScreenState.SETTINGS_VIEW
+                    else:
+                        for rect, idx in renderer.feedback_item_rects:
+                            if rect.collidepoint(mx, my):
+                                feedback_selected_idx = idx
+                                if _apply_feedback_settings_action(idx, 1, settings, keyboard_view):
+                                    app_screen = AppScreenState.SETTINGS_VIEW
                                 break
 
                 elif pause_open:
@@ -515,11 +733,19 @@ def main():
                 'punct': active_engine.use_punctuation,
                 'nums': active_engine.use_numbers,
                 'finger_zones': keyboard_view.show_finger_zones,
+                'live_heatmap': keyboard_view.show_live_heatmap,
             }
 
         # ── Engine Updates ────────────────────────────────────────────────────
         if active_engine:
             active_engine.update()
+            is_fin = (active_engine.state == GameState.FINISHED)
+            if is_fin and not last_seen_finished:
+                actions = _get_results_actions(active_engine)
+                results_selected_idx = actions.index("restart") if "restart" in actions else 0
+            last_seen_finished = is_fin
+        else:
+            last_seen_finished = False
 
         if app_screen == AppScreenState.PRACTICE_MODE and not pause_open:
             _update_practice_keyboard_target(practice_engine, keyboard_view)
@@ -537,6 +763,8 @@ def main():
             settings=settings,
             settings_selected_idx=settings_selected_idx,
             settings_from_pause=settings_from_pause,
+            feedback_selected_idx=feedback_selected_idx,
+            results_selected_idx=results_selected_idx,
             stats_cache=stats_cache,
             stats_tab_idx=stats_tab_idx,
         )
@@ -632,7 +860,7 @@ def _handle_practice_pause_keys(key, engine, renderer, keyboard_view,
             engine.word_count_target = counts[(ci + direction) % len(counts)]
             engine.reset()
             reset_renderer_anims(renderer)
-            keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
+            keyboard_view.clear_states()
         elif idx == 1:
             if key in (pygame.K_RETURN, pygame.K_SPACE):
                 pause_open_ref[0] = False
@@ -640,7 +868,7 @@ def _handle_practice_pause_keys(key, engine, renderer, keyboard_view,
             if key in (pygame.K_RETURN, pygame.K_SPACE):
                 engine.reset()
                 reset_renderer_anims(renderer)
-                keyboard_view.key_states = {k: 'default' for k in keyboard_view.key_states}
+                keyboard_view.clear_states()
                 pause_open_ref[0] = False
         elif idx == 3:
             if key in (pygame.K_RETURN, pygame.K_SPACE):

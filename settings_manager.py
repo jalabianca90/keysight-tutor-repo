@@ -6,7 +6,14 @@ SETTINGS_FILE_PATH = "settings.json"
 
 DEFAULT_SETTINGS = {
     "zen_typing": False,
-    "finger_zones": False,
+    "finger_zones": True,
+    "live_heatmap": False,
+    "heat_bars": False,
+    "flash_release_ms": 280,
+    "other_flash_release_ms": 0,
+    "pulse_target": False,
+    "error_shake": True,
+    "caret_style": "line",
     "default_input_mode": InputMode.MODE_A,
     "use_punctuation": False,
     "use_numbers": False,
@@ -32,10 +39,25 @@ def load_settings():
     if settings.get("default_input_mode") not in valid_modes:
         settings["default_input_mode"] = InputMode.MODE_A
 
-    settings["zen_typing"] = bool(settings.get("zen_typing", False))
-    settings["finger_zones"] = bool(settings.get("finger_zones", False))
-    settings["use_punctuation"] = bool(settings.get("use_punctuation", False))
-    settings["use_numbers"] = bool(settings.get("use_numbers", False))
+    # Validate caret style
+    valid_carets = ("line", "block", "underline")
+    if settings.get("caret_style") not in valid_carets:
+        settings["caret_style"] = "line"
+
+    for bool_key in (
+        "zen_typing", "finger_zones", "live_heatmap", "heat_bars",
+        "pulse_target", "error_shake", "use_punctuation", "use_numbers",
+    ):
+        settings[bool_key] = bool(settings.get(bool_key, DEFAULT_SETTINGS[bool_key]))
+
+    try:
+        settings["flash_release_ms"] = max(0, min(1500, int(settings.get("flash_release_ms", 280))))
+    except Exception:
+        settings["flash_release_ms"] = 280
+    try:
+        settings["other_flash_release_ms"] = max(0, min(1500, int(settings.get("other_flash_release_ms", 0))))
+    except Exception:
+        settings["other_flash_release_ms"] = 0
     return settings
 
 

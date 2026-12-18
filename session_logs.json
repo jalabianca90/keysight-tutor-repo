@@ -445,5 +445,117 @@
             }
         },
         "timestamp": "2026-12-18 15:46:19"
+    },
+    {
+        "test_category": "words",
+        "target_val": 25,
+        "duration_sec": 62.92,
+        "wpm": 19.65,
+        "accuracy": 87.29,
+        "errors": 11,
+        "error_map": {
+            "t": {
+                "s": 2
+            },
+            "v": {
+                "h": 2
+            },
+            "o": {
+                "u": 1
+            },
+            "u": {
+                "t": 1
+            },
+            "c": {
+                "s": 1,
+                "j": 1,
+                "i": 1,
+                "l": 1,
+                "d": 1
+            }
+        },
+        "timestamp": "2026-12-18 16:10:27"
+    },
+    {
+        "test_category": "words",
+        "target_val": 25,
+        "duration_sec": 83.27,
+        "wpm": 15.28,
+        "accuracy": 84.8,
+        "errors": 19,
+        "error_map": {
+            "r": {
+                "e": 3,
+                "n": 2,
+                "i": 1,
+                "g": 1
+            },
+            "u": {
+                "i": 1,
+                "n": 1
+            },
+            "t": {
+                "r": 1,
+                "a": 1
+            },
+            "i": {
+                "u": 1,
+                "g": 1,
+                "h": 1,
+                "t": 1
+            },
+            "o": {
+                "u": 1
+            },
+            "l": {
+                "k": 1,
+                "i": 1
+            },
+            "e": {
+                "w": 1
+            }
+        },
+        "timestamp": "2026-12-18 16:44:01"
+    },
+    {
+        "test_category": "words",
+        "target_val": 10,
+        "duration_sec": 18.78,
+        "wpm": 28.76,
+        "accuracy": 100.0,
+        "errors": 0,
+        "error_map": {},
+        "timestamp": "2026-12-18 17:29:53"
+    },
+    {
+        "test_category": "words",
+        "target_val": 25,
+        "duration_sec": 65.88,
+        "wpm": 19.13,
+        "accuracy": 86.78,
+        "errors": 13,
+        "error_map": {
+            "b": {
+                "s": 1,
+                "d": 1,
+                "j": 1,
+                "f": 2,
+                "o": 1,
+                "n": 1
+            },
+            "h": {
+                "d": 1,
+                "f": 1,
+                "b": 1
+            },
+            "a": {
+                "e": 1
+            },
+            "y": {
+                "h": 1,
+                "u": 1
+            }
+        },
+        "timestamp": "2026-12-18 17:55:25"
     }
 ]

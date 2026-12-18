@@ -1,3 +1,4 @@
+import math
 import time
 import pygame
 from font_loader import FontManager
@@ -53,15 +54,24 @@ class Renderer:
         # Results overlay fade-in animation
         self.results_start_time = 0.0
 
+        # Wrong-key micro-shake animation
+        self.shake_start_time = 0.0
+        self.shake_duration = 0.140
+
         # Unified interactive hitboxes (populated each frame during render)
         self.home_item_rects = []       # [(pygame.Rect, idx), ...]
         self.nav_hitboxes = []          # [(pygame.Rect, action, value), ...]
         self.pause_item_rects = []      # [(pygame.Rect, idx), ...]
         self.results_button_rects = []  # [(pygame.Rect, action), ...]
         self.settings_item_rects = []   # [(pygame.Rect, idx), ...]
+        self.feedback_item_rects = []   # [(pygame.Rect, idx), ...]
         self.stats_tab_rects = []       # [(pygame.Rect, tab_idx), ...]
         self.stats_back_rect = None     # pygame.Rect or None
         self.settings_back_rect = None  # pygame.Rect or None
+        self.feedback_back_rect = None  # pygame.Rect or None
+
+    def trigger_error_shake(self):
+        self.shake_start_time = time.monotonic()
 
     def _pre_render_glyphs(self):
         """Pre-render character surfaces for all states so font.render is never called inside draw()."""
@@ -93,6 +103,7 @@ class Renderer:
                pause_open=False, pause_selected_idx=0, home_selected_idx=0,
                keyboard_view=None, mouse_pos=(0, 0), settings=None,
                settings_selected_idx=0, settings_from_pause=False,
+               feedback_selected_idx=0, results_selected_idx=0,
                stats_cache=None, stats_tab_idx=0):
         now = time.monotonic()
         dt = max(0.001, min(0.1, now - self._last_frame_time))
@@ -104,9 +115,11 @@ class Renderer:
         self.pause_item_rects = []
         self.results_button_rects = []
         self.settings_item_rects = []
+        self.feedback_item_rects = []
         self.stats_tab_rects = []
         self.stats_back_rect = None
         self.settings_back_rect = None
+        self.feedback_back_rect = None
 
         zen_enabled = bool(settings.get("zen_typing", False)) if settings else False
 
@@ -135,6 +148,9 @@ class Renderer:
         elif app_screen == AppScreenState.SETTINGS_VIEW:
             self._draw_settings_view(sw, sh, settings, settings_selected_idx, mouse_pos, settings_from_pause)
 
+        elif app_screen == AppScreenState.FEEDBACK_SETTINGS_VIEW:
+            self._draw_feedback_settings_view(sw, sh, settings, feedback_selected_idx, mouse_pos)
+
         elif app_screen == AppScreenState.LESSONS_MODE:
             self._draw_lessons_placeholder(sw, sh)
             if pause_open:
@@ -149,7 +165,7 @@ class Renderer:
 
         elif app_screen in (AppScreenState.TYPING_TEST, AppScreenState.PRACTICE_MODE):
             self.screen.fill(theme.BG_TYPING)
-            self._draw_module_screen(engine, nav_options, app_screen, sw, sh, now, keyboard_view, mouse_pos)
+            self._draw_module_screen(engine, nav_options, app_screen, sw, sh, now, keyboard_view, mouse_pos, settings=settings)
 
             if pause_open:
                 self._draw_contextual_pause_menu(
@@ -159,7 +175,7 @@ class Renderer:
                     sw=sw, sh=sh
                 )
             elif engine and engine.state == GameState.FINISHED:
-                self._draw_results_overlay(engine, now, sw, sh, mouse_pos)
+                self._draw_results_overlay(engine, now, sw, sh, mouse_pos, selected_idx=results_selected_idx)
             else:
                 self._draw_footer_for_screen(
                     app_screen, sw, sh,
@@ -712,10 +728,23 @@ class Renderer:
     # TYPING TEST / PRACTICE MODE SHARED SCREEN
     # ─────────────────────────────────────────────────────────────────────────
 
-    def _draw_module_screen(self, engine, nav_options, app_screen, sw, sh, now, keyboard_view=None, mouse_pos=(0, 0)):
+    def _draw_module_screen(self, engine, nav_options, app_screen, sw, sh, now, keyboard_view=None, mouse_pos=(0, 0), settings=None):
         """Render the shared Zen typing viewport for test and practice modes."""
+        cfg = settings or {}
+        pulse_target = bool(cfg.get("pulse_target", False))
+        error_shake = bool(cfg.get("error_shake", True))
+        caret_style = cfg.get("caret_style", "line")
+
+        # Horizontal micro-shake offset on mistype
+        shake_x = 0
+        if error_shake and self.shake_start_time > 0.0:
+            se = now - self.shake_start_time
+            if se < self.shake_duration:
+                decay = 1.0 - (se / self.shake_duration)
+                shake_x = int(round(math.sin(se * 95.0) * 4.0 * decay))
+
         test_w = min(self.max_test_width, sw - 96)
-        test_area_left = (sw - test_w) // 2
+        test_area_left = (sw - test_w) // 2 + shake_x
 
         if app_screen == AppScreenState.PRACTICE_MODE:
             test_area_top = max(86, sh // 2 - self.viewport_height - 62)
@@ -763,9 +792,16 @@ class Renderer:
         # Subtle clickable top nav bar (fades smoothly while actively typing)
         self._draw_nav_strip(nav_options, app_screen, sw, top=32, mouse_pos=mouse_pos, alpha=int(self.zen_alpha))
 
-        # Render 3-Line Test Viewport
-        viewport_rect = pygame.Rect(test_area_left, test_area_top, test_w, self.viewport_height)
+        # Render 3-Line Test Viewport (padded clip so block caret borders never clip at edges)
+        viewport_rect = pygame.Rect(test_area_left - 10, test_area_top - 10, test_w + 20, self.viewport_height + 20)
         self.screen.set_clip(viewport_rect)
+
+        # Compute shared miss-pulse phase so word display & keyboard border stay in lockstep
+        misses = getattr(engine, "consecutive_misses", 0) if engine is not None else 0
+        miss_pulse = None
+        if pulse_target and misses > 0 and engine is not None and engine.state != GameState.FINISHED:
+            freq = 0.75 + min(misses - 1, 6) * 0.35  # 0.75 Hz gentle -> up to 2.85 Hz on 7+ misses
+            miss_pulse = 0.5 + 0.5 * math.sin(now * math.tau * freq)
 
         for line_idx, line in enumerate(line_layouts):
             line_y = test_area_top + line_idx * self.line_height - self.scroll_curr_y
@@ -773,13 +809,33 @@ class Renderer:
                 continue
             for item in line['items']:
                 word_x = item['x']
-                for ch_data in item['word'].chars:
+                word_obj = item['word']
+                is_curr_word = (
+                    engine is not None
+                    and engine.current_word_idx < len(engine.words)
+                    and word_obj is engine.words[engine.current_word_idx]
+                )
+                for c_idx, ch_data in enumerate(word_obj.chars):
                     glyph_surf = self.get_cached_glyph(ch_data.char_val, ch_data.state)
+                    gw = glyph_surf.get_width()
                     self.screen.blit(glyph_surf, (word_x, line_y))
-                    word_x += glyph_surf.get_width()
+
+                    # Strictly red breathing pulse drawn ON TOP of glyph
+                    if miss_pulse is not None and is_curr_word and c_idx == engine.current_char_idx:
+                        expand = int(round(miss_pulse * 4))
+                        base_rect = pygame.Rect(word_x - 2, line_y + 4, gw + 2, self.font_mgr.cap_height + 8)
+                        p_rect = base_rect.inflate(expand * 2, expand * 2)
+                        alpha_p = int(12 + miss_pulse * 65)
+                        p_surf = pygame.Surface((p_rect.width, p_rect.height), pygame.SRCALPHA)
+                        pygame.draw.rect(p_surf, (theme.ERROR_FG[0], theme.ERROR_FG[1], theme.ERROR_FG[2], alpha_p), p_surf.get_rect(), border_radius=7)
+                        self.screen.blit(p_surf, p_rect.topleft)
+                        border_w = 1 + int(round(miss_pulse * 2)) + (1 if misses >= 3 else 0)
+                        pygame.draw.rect(self.screen, theme.ERROR_FG, p_rect, width=border_w, border_radius=7)
+
+                    word_x += gw
 
         # Caret
-        self._draw_caret(now, engine, test_area_top)
+        self._draw_caret(now, engine, test_area_top, caret_style=caret_style)
 
         # Reset clip
         self.screen.set_clip(None)
@@ -797,7 +853,8 @@ class Renderer:
                 area_x=kb_area_x,
                 area_y=kb_area_y,
                 area_w=kb_area_w,
-                area_h=kb_area_h
+                area_h=kb_area_h,
+                miss_pulse=miss_pulse,
             )
 
     def _draw_nav_strip(self, nav_options, app_screen, screen_w, top, mouse_pos=(0, 0), alpha=255):
@@ -842,6 +899,7 @@ class Renderer:
         ]
         if app_screen == AppScreenState.PRACTICE_MODE:
             mods.append(("zones", bool(nav_options.get('finger_zones', False)), "zones", None))
+            mods.append(("heat", bool(nav_options.get('live_heatmap', False)), "heat", None))
         groups.append(mods)
 
         # Measure pill bar layout
@@ -964,23 +1022,24 @@ class Renderer:
         num_val = "on" if cfg.get("use_numbers", False) else "off"
 
         items = [
-            ("Zen Typing",   "Fade top bar & footer while typing",   zen_val,   ["off", "on"]),
-            ("Finger Zones", "Color-coded touch-typing key guides",  zones_val, ["off", "on"]),
-            ("Input Mode",   "Default error-handling behavior",      mode_val,  ["stop on error", "standard", "req backspace"]),
-            ("Punctuation",  "Include capitals & punctuation marks", punct_val, ["off", "on"]),
-            ("Numbers",      "Mix random numbers into word lists",   num_val,   ["off", "on"]),
-            ("Return" if from_pause else "Back to Menu", "Save & go back", "", []),
+            ("Visual Feedback", "Heat borders, fades, miss pulse, shake, caret", "open  →",  []),
+            ("Zen Typing",      "Fade top bar & footer while typing",        zen_val,    ["off", "on"]),
+            ("Finger Zones",    "Color-coded touch-typing key guides",       zones_val,  ["off", "on"]),
+            ("Input Mode",      "Default error-handling behavior",           mode_val,   ["stop on error", "standard", "req backspace"]),
+            ("Punctuation",     "Include capitals & punctuation marks",      punct_val,  ["off", "on"]),
+            ("Numbers",         "Mix random numbers into word lists",        num_val,    ["off", "on"]),
+            ("Return" if from_pause else "Back to Menu", "Save & go back",   "",         []),
         ]
 
-        card_h = len(items) * 68 + 28
-        card_y = max(130, (sh - card_h) // 2)
+        item_h = 56
+        row_gap = 7
+        card_h = len(items) * (item_h + row_gap) - row_gap + 26
+        card_y = max(116, (sh - card_h) // 2)
         panel_rect = pygame.Rect(card_x, card_y, card_w, card_h)
         pygame.draw.rect(self.screen, theme.SURFACE_CARD, panel_rect, border_radius=theme.RADIUS_LG)
         pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, panel_rect, width=1, border_radius=theme.RADIUS_LG)
 
-        item_h = 60
-        row_gap = 8
-        row_y = card_y + 14
+        row_y = card_y + 13
 
         for i, (label, subtitle, curr_val, opts) in enumerate(items):
             row_rect = pygame.Rect(card_x + 16, row_y, card_w - 32, item_h)
@@ -993,10 +1052,10 @@ class Renderer:
 
             lbl_col = theme.ACCENT_GOLD_SOFT if is_sel else theme.TEXT_PRIMARY
             lbl_surf = (self.font_mgr.font_label_bold if is_sel else self.font_mgr.font_label).render(label, True, lbl_col)
-            self.screen.blit(lbl_surf, (row_rect.x + 18, row_rect.y + 11))
+            self.screen.blit(lbl_surf, (row_rect.x + 18, row_rect.y + 10))
 
             sub_surf = self.font_mgr.font_small.render(subtitle, True, theme.TEXT_MUTED)
-            self.screen.blit(sub_surf, (row_rect.x + 18, row_rect.y + 34))
+            self.screen.blit(sub_surf, (row_rect.x + 18, row_rect.y + 33))
 
             if opts:
                 opt_x = row_rect.right - 14
@@ -1006,28 +1065,126 @@ class Renderer:
                     opt_surf = (self.font_mgr.font_nav_bold if is_active else self.font_mgr.font_nav).render(opt, True, opt_col)
                     opt_w = opt_surf.get_width()
                     opt_x -= opt_w
-                    pill_h = 28
+                    pill_h = 26
                     pill_y = row_rect.centery - pill_h // 2
                     if is_active:
-                        b_rect = pygame.Rect(opt_x - 8, pill_y, opt_w + 16, pill_h)
+                        b_rect = pygame.Rect(opt_x - 7, pill_y, opt_w + 14, pill_h)
                         pygame.draw.rect(
                             self.screen,
                             theme.SURFACE_PILL_ACTIVE if is_sel else theme.SURFACE_KEYCAP,
                             b_rect, border_radius=6
                         )
                     self.screen.blit(opt_surf, opt_surf.get_rect(midleft=(opt_x, row_rect.centery)))
-                    opt_x -= 18
+                    opt_x -= 14
             else:
+                tag_txt = curr_val if curr_val else "enter"
                 act_surf = self.font_mgr.font_small.render(
-                    "enter", True, theme.ACCENT_GOLD if is_sel else theme.TEXT_MUTED
+                    tag_txt, True, theme.ACCENT_GOLD if is_sel else theme.TEXT_MUTED
                 )
                 self.screen.blit(act_surf, act_surf.get_rect(midright=(row_rect.right - 16, row_rect.centery)))
 
             row_y += item_h + row_gap
 
-        footer_hint = "↑/↓ navigate  ·  ←/→ or click to change  ·  esc return"
+        footer_hint = "↑/↓ navigate  ·  ←/→ or space change  ·  enter open / save & back  ·  esc back"
         hint_surf = self.font_mgr.font_small.render(footer_hint, True, theme.TEXT_MUTED)
         self.screen.blit(hint_surf, hint_surf.get_rect(center=(center_x, sh - 34)))
+
+    def _draw_feedback_settings_view(self, sw, sh, settings, selected_idx, mouse_pos=(0, 0)):
+        """Render the Visual Feedback submenu with independent non-color-only toggles."""
+        self.screen.fill(theme.BG_CANVAS)
+        center_x = sw // 2
+        cfg = settings or {}
+
+        back_label = self.font_mgr.font_nav.render("← Settings", True, theme.TEXT_SECONDARY)
+        back_rect = pygame.Rect(32, 28, back_label.get_width() + 26, 34)
+        self.feedback_back_rect = back_rect
+        is_back_hover = back_rect.collidepoint(mouse_pos)
+        pygame.draw.rect(
+            self.screen,
+            theme.SURFACE_CARD_HOVER if is_back_hover else theme.SURFACE_CARD,
+            back_rect, border_radius=8
+        )
+        pygame.draw.rect(
+            self.screen,
+            theme.BORDER_ACCENT if is_back_hover else theme.BORDER_SUBTLE,
+            back_rect, width=1, border_radius=8
+        )
+        back_txt = self.font_mgr.font_nav.render(
+            "← Settings", True, theme.ACCENT_GOLD_SOFT if is_back_hover else theme.TEXT_SECONDARY
+        )
+        self.screen.blit(back_txt, back_txt.get_rect(center=back_rect.center))
+
+        title_surf = self.font_mgr.font_timer.render("VISUAL FEEDBACK", True, theme.ACCENT_GOLD)
+        self.screen.blit(title_surf, title_surf.get_rect(center=(center_x, 54)))
+
+        card_w = min(740, sw - 64)
+        card_x = center_x - card_w // 2
+        pygame.draw.line(self.screen, theme.BORDER_SUBTLE, (card_x, 86), (card_x + card_w, 86), 1)
+
+        items = [
+            ("Live Heat Borders", "Growing bright border on hot keys",       "on" if cfg.get("live_heatmap", False) else "off", ["off", "on"]),
+            ("Heat Bars",         "Top meter bar inside hot keycaps",        "on" if cfg.get("heat_bars", False) else "off", ["off", "on"]),
+            ("Correct Fade",      "Release fade after green key release",    f"{int(cfg.get('flash_release_ms', 280))}ms", ["80ms", "180ms", "280ms", "420ms", "600ms"]),
+            ("Wrong/Other Fade",  "Release fade for red / blue key flash",   f"{int(cfg.get('other_flash_release_ms', 0))}ms", ["0ms", "60ms", "120ms", "200ms", "320ms"]),
+            ("Pulse on Miss",     "Red pulse speeds up on repeated misses",  "on" if cfg.get("pulse_target", False) else "off", ["off", "on"]),
+            ("Wrong-Key Shake",   "Subtle horizontal nudge on mistype",      "on" if cfg.get("error_shake", True) else "off", ["off", "on"]),
+            ("Caret Style",       "Shape of the active typing caret",        cfg.get("caret_style", "line"), ["line", "block", "underline"]),
+            ("Back to Settings",  "Save & return",                           "", []),
+        ]
+
+        item_h = 52
+        row_gap = 6
+        card_h = len(items) * (item_h + row_gap) - row_gap + 24
+        card_y = max(108, (sh - card_h) // 2)
+        panel_rect = pygame.Rect(card_x, card_y, card_w, card_h)
+        pygame.draw.rect(self.screen, theme.SURFACE_CARD, panel_rect, border_radius=theme.RADIUS_LG)
+        pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, panel_rect, width=1, border_radius=theme.RADIUS_LG)
+
+        row_y = card_y + 10
+        for i, (label, subtitle, curr_val, opts) in enumerate(items):
+            row_rect = pygame.Rect(card_x + 14, row_y, card_w - 28, item_h)
+            self.feedback_item_rects.append((row_rect, i))
+            is_sel = (i == selected_idx)
+
+            if is_sel:
+                pygame.draw.rect(self.screen, theme.SURFACE_CARD_HOVER, row_rect, border_radius=7)
+                pygame.draw.rect(self.screen, theme.ACCENT_GOLD, (row_rect.x + 1, row_rect.y + 8, 3, item_h - 16), border_radius=2)
+
+            lbl_col = theme.ACCENT_GOLD_SOFT if is_sel else theme.TEXT_PRIMARY
+            lbl_surf = (self.font_mgr.font_nav_bold if is_sel else self.font_mgr.font_nav).render(label, True, lbl_col)
+            self.screen.blit(lbl_surf, (row_rect.x + 16, row_rect.y + 6))
+
+            sub_surf = self.font_mgr.font_small.render(subtitle, True, theme.TEXT_MUTED)
+            self.screen.blit(sub_surf, (row_rect.x + 16, row_rect.y + 24))
+
+            if opts:
+                opt_x = row_rect.right - 12
+                for opt in reversed(opts):
+                    is_active = (opt == curr_val)
+                    opt_col = theme.ACCENT_GOLD if is_active else (theme.TEXT_SECONDARY if is_sel else theme.TEXT_MUTED)
+                    opt_surf = (self.font_mgr.font_small if not is_active else self.font_mgr.font_nav_bold).render(opt, True, opt_col)
+                    opt_w = opt_surf.get_width()
+                    opt_x -= opt_w
+                    pill_h = 22
+                    pill_y = row_rect.centery - pill_h // 2
+                    if is_active:
+                        b_rect = pygame.Rect(opt_x - 6, pill_y, opt_w + 12, pill_h)
+                        pygame.draw.rect(
+                            self.screen,
+                            theme.SURFACE_PILL_ACTIVE if is_sel else theme.SURFACE_KEYCAP,
+                            b_rect, border_radius=5
+                        )
+                    self.screen.blit(opt_surf, opt_surf.get_rect(midleft=(opt_x, row_rect.centery)))
+                    opt_x -= 14
+            else:
+                act_surf = self.font_mgr.font_small.render("enter", True, theme.ACCENT_GOLD if is_sel else theme.TEXT_MUTED)
+                self.screen.blit(act_surf, act_surf.get_rect(midright=(row_rect.right - 14, row_rect.centery)))
+
+            row_y += item_h + row_gap
+
+        footer_hint = "↑/↓ navigate  ·  ←/→ or space change  ·  enter save & back  ·  esc back"
+        hint_surf = self.font_mgr.font_small.render(footer_hint, True, theme.TEXT_MUTED)
+        self.screen.blit(hint_surf, hint_surf.get_rect(center=(center_x, sh - 26)))
 
     # ─────────────────────────────────────────────────────────────────────────
     # CONTEXTUAL PAUSE MENU
@@ -1266,11 +1423,11 @@ class Renderer:
 
         return line_layouts, target_caret_pos
 
-    def _draw_caret(self, now, engine, test_area_top):
-        """Draw sleek 3px warm-gold caret with 1Hz blink when idle, resetting on keypress."""
+    def _draw_caret(self, now, engine, test_area_top, caret_style="line"):
+        """Draw caret in line, block, or underline style with 1Hz idle blink."""
         caret_y = test_area_top + (self.caret_curr_y - self.scroll_curr_y)
         caret_h = self.font_mgr.cap_height
-        caret_w = 3
+        caret_x = round(self.caret_curr_x)
 
         visible = True
         if engine.state in (GameState.IDLE, GameState.RUNNING):
@@ -1280,8 +1437,16 @@ class Renderer:
                 visible = (cycle % 2 == 1)
 
         if visible and engine.state != GameState.FINISHED:
-            rect = pygame.Rect(round(self.caret_curr_x), round(caret_y + 8), caret_w, caret_h)
-            pygame.draw.rect(self.screen, theme.CARET_COLOR, rect, border_radius=1)
+            char_w = self.font_mgr.get_glyph_advance("M", self.font_size) - 2
+            if caret_style == "block":
+                rect = pygame.Rect(caret_x - 1, round(caret_y + 6), char_w, caret_h + 4)
+                pygame.draw.rect(self.screen, theme.CARET_COLOR, rect, width=2, border_radius=4)
+            elif caret_style == "underline":
+                rect = pygame.Rect(caret_x, round(caret_y + caret_h + 8), char_w, 4)
+                pygame.draw.rect(self.screen, theme.CARET_COLOR, rect, border_radius=2)
+            else:
+                rect = pygame.Rect(caret_x, round(caret_y + 8), 3, caret_h)
+                pygame.draw.rect(self.screen, theme.CARET_COLOR, rect, border_radius=1)
 
     def _draw_timer_and_labels(self, engine, left, top):
         """Draw live tabular metrics tucked neatly below the typing canvas."""
@@ -1309,7 +1474,7 @@ class Renderer:
     # RESULTS OVERLAY
     # ─────────────────────────────────────────────────────────────────────────
 
-    def _draw_results_overlay(self, engine, now, screen_w, screen_h, mouse_pos=(0, 0)):
+    def _draw_results_overlay(self, engine, now, screen_w, screen_h, mouse_pos=(0, 0), selected_idx=0):
         """Render 200ms fade-in results overlay with clickable Restart / Menu actions."""
         if self.results_start_time == 0.0:
             self.results_start_time = now
@@ -1421,35 +1586,38 @@ class Renderer:
             perf_surf = self.font_mgr.font_nav.render("Flawless run — zero mistyped keys.", True, theme.SUCCESS_FG)
             self.screen.blit(perf_surf, perf_surf.get_rect(center=(center_x, err_y + 22)))
 
-        # Clickable action buttons
-        btn_y = card_y + card_h - 58
+        # Clickable & keyboard-navigable action buttons
+        btn_y = card_y + card_h - 62
         if has_weak_keys:
             buttons = [
-                ("Practice Weak Keys", "weak_keys", False),
-                ("Restart  [Enter]",   "restart",   True),
-                ("Main Menu",          "menu",      False),
+                ("Weak Keys [W]",   "weak_keys"),
+                ("Restart [Enter]", "restart"),
+                ("Main Menu [M]",   "menu"),
             ]
             btn_w, btn_h, btn_gap = 192, 38, 12
         else:
             buttons = [
-                ("Restart  [Enter]", "restart", True),
-                ("Main Menu",        "menu",    False),
+                ("Restart [Enter]", "restart"),
+                ("Main Menu [M]",   "menu"),
             ]
-            btn_w, btn_h, btn_gap = 196, 38, 16
+            btn_w, btn_h, btn_gap = 198, 38, 16
 
+        sel_idx = max(0, min(selected_idx, len(buttons) - 1))
         total_bw = len(buttons) * btn_w + (len(buttons) - 1) * btn_gap
         bx = center_x - total_bw // 2
-        for label, action, is_primary in buttons:
+        for i, (label, action) in enumerate(buttons):
             b_rect = pygame.Rect(bx, btn_y, btn_w, btn_h)
             self.results_button_rects.append((b_rect, action))
+            is_sel = (i == sel_idx)
             is_hover = b_rect.collidepoint(mouse_pos)
-            if is_primary:
+            if is_sel:
                 bg = theme.ACCENT_GOLD_SOFT if is_hover else theme.ACCENT_GOLD
                 fg = theme.TEXT_ON_ACCENT
                 pygame.draw.rect(self.screen, bg, b_rect, border_radius=8)
+                pygame.draw.rect(self.screen, theme.TEXT_PRIMARY, b_rect.inflate(4, 4), width=2, border_radius=10)
             else:
                 bg = theme.SURFACE_CARD_HOVER if is_hover else theme.SURFACE_KEYCAP
-                fg = theme.ACCENT_GOLD_SOFT if (action == "weak_keys" and is_hover) else theme.TEXT_PRIMARY
+                fg = theme.TEXT_PRIMARY
                 pygame.draw.rect(self.screen, bg, b_rect, border_radius=8)
                 pygame.draw.rect(
                     self.screen,
@@ -1459,3 +1627,6 @@ class Renderer:
             b_surf = self.font_mgr.font_nav_bold.render(label, True, fg)
             self.screen.blit(b_surf, b_surf.get_rect(center=b_rect.center))
             bx += btn_w + btn_gap
+
+        nav_hint = self.font_mgr.font_small.render("←/→ select  ·  enter confirm  ·  tab quick restart", True, theme.TEXT_MUTED)
+        self.screen.blit(nav_hint, nav_hint.get_rect(center=(center_x, card_y + card_h - 14)))

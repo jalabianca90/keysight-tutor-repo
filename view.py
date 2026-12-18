@@ -29,10 +29,15 @@ class KeyboardView:
     def __init__(self, screen):
         self.screen = screen
         self.key_states = {k: 'default' for k in KEYBOARD_LAYOUT}
-        self.key_timers = {k: 0 for k in KEYBOARD_LAYOUT}
-        self.flash_duration = 180  # ms
+        self.held_keys = set()
+        self.release_timers = {k: 0 for k in KEYBOARD_LAYOUT}
+        self.flash_release_ms = 280        # fade-out duration after KEYUP for correct (green)
+        self.other_flash_release_ms = 0    # fade-out duration after KEYUP for wrong/pressed (red/blue)
         self.target_keys = set()
-        self.show_finger_zones = False
+        self.show_finger_zones = True
+        self.show_live_heatmap = False
+        self.show_heat_bars = False
+        self.session_heat = {}  # {key_id: float in [0.0, 1.0]} for real-time Practice heatmap
         self._font_cache = {}
         self.legend_font = self._load_font(REGULAR_FONT_PATH, 12)
 
@@ -46,6 +51,14 @@ class KeyboardView:
             self._font_cache[size] = self._load_font(BOLD_FONT_PATH, size)
         return self._font_cache[size]
 
+    def _resolve_key_id(self, key):
+        if key in self.key_states:
+            return key
+        resolved = resolve_target_keys(key)
+        if resolved and resolved[0] in self.key_states:
+            return resolved[0]
+        return None
+
     def set_target_key(self, char):
         """Highlight the expected keycap (and opposite Shift key if uppercase/shifted)."""
         if char is None:
@@ -54,29 +67,85 @@ class KeyboardView:
             self.target_keys = set(resolve_target_keys(char))
 
     def set_key_state(self, key, state):
-        if key in self.key_states:
-            self.key_states[key] = state
-            self.key_timers[key] = pygame.time.get_ticks()
+        """Mark a key as pressed/held with the given feedback state."""
+        key_id = self._resolve_key_id(key)
+        if key_id is not None:
+            self.key_states[key_id] = state
+            self.held_keys.add(key_id)
+            self.release_timers[key_id] = 0
+
+    def release_key(self, key):
+        """Mark a key as physically released (KEYUP) so its fade-out envelope begins."""
+        key_id = self._resolve_key_id(key)
+        if key_id is not None and key_id in self.held_keys:
+            self.held_keys.discard(key_id)
+            self.release_timers[key_id] = pygame.time.get_ticks()
+
+    def record_key_heat(self, char, is_correct):
+        """Update real-time session heat for the expected keycap (heats up on miss, cools down on hit)."""
+        resolved = resolve_target_keys(char)
+        if not resolved:
+            return
+        base = resolved[0]
+        if base not in self.key_states:
+            return
+        curr = self.session_heat.get(base, 0.0)
+        if is_correct:
+            self.session_heat[base] = max(0.0, curr - 0.25)
         else:
-            # Handle shifted symbols / lowercase characters by resolving to base keycap
-            resolved = resolve_target_keys(key)
-            if resolved:
-                base = resolved[0]
-                if base in self.key_states:
-                    self.key_states[base] = state
-                    self.key_timers[base] = pygame.time.get_ticks()
+            self.session_heat[base] = min(1.0, curr + 0.40)
+
+    def get_key_heat(self, char):
+        """Return current session heat [0.0, 1.0] for the given character."""
+        resolved = resolve_target_keys(char)
+        if not resolved:
+            return 0.0
+        return self.session_heat.get(resolved[0], 0.0)
 
     def clear_states(self):
         self.key_states = {k: 'default' for k in KEYBOARD_LAYOUT}
+        self.held_keys.clear()
+        self.release_timers = {k: 0 for k in KEYBOARD_LAYOUT}
+        self.session_heat = {}
 
     def update_states(self):
-        """Handle decay of temporary feedback flashes."""
+        """Decay released keys once their release fade-out finishes."""
         now = pygame.time.get_ticks()
-        for key in self.key_states:
-            state = self.key_states[key]
-            if state in ('correct', 'wrong', 'pressed'):
-                if now - self.key_timers[key] > self.flash_duration:
-                    self.key_states[key] = 'default'
+        for key_id, state in self.key_states.items():
+            if state == 'default' or key_id in self.held_keys:
+                continue
+            rel_start = self.release_timers.get(key_id, 0)
+            if rel_start == 0:
+                continue
+            fade_ms = self.flash_release_ms if state == 'correct' else self.other_flash_release_ms
+            if (now - rel_start) >= fade_ms:
+                self.key_states[key_id] = 'default'
+                self.release_timers[key_id] = 0
+
+    def _flash_blend(self, key_id, state, now):
+        """Return [0.0, 1.0] intensity: 1.0 while held, eased release fade after KEYUP."""
+        if key_id in self.held_keys:
+            return 1.0
+        rel_start = self.release_timers.get(key_id, 0)
+        if rel_start == 0:
+            return 0.0
+        fade_ms = self.flash_release_ms if state == 'correct' else self.other_flash_release_ms
+        if fade_ms <= 0:
+            return 0.0
+        u = (now - rel_start) / float(fade_ms)
+        if u >= 1.0:
+            return 0.0
+        return (1.0 - u) ** 2
+
+    def _heat_border_style(self, heat):
+        """Return (border_width, border_color) scaling thickness and brightness with heat."""
+        heat = max(0.0, min(1.0, heat))
+        border_w = 1 + int(round(heat * 4))  # 1px -> 5px
+        if heat < 0.5:
+            border_col = self._lerp_color((140, 128, 102), (242, 200, 110), heat / 0.5)
+        else:
+            border_col = self._lerp_color((242, 200, 110), (255, 178, 168), (heat - 0.5) / 0.5)
+        return border_w, border_col
 
     def _lerp_color(self, c1, c2, t):
         t = max(0.0, min(1.0, t))
@@ -88,13 +157,13 @@ class KeyboardView:
 
     def _heatmap_color(self, count, max_count):
         if count <= 0 or max_count <= 0:
-            return (40, 52, 46)  # calm muted slate-green (clean key)
+            return (40, 52, 46)
         ratio = count / float(max_count)
         if ratio < 0.5:
             return self._lerp_color((64, 92, 56), (176, 134, 34), ratio / 0.5)
         return self._lerp_color((176, 134, 34), (206, 66, 76), (ratio - 0.5) / 0.5)
 
-    def draw(self, area_x=None, area_y=None, area_w=None, area_h=None, heatmap_counts=None):
+    def draw(self, area_x=None, area_y=None, area_w=None, area_h=None, heatmap_counts=None, miss_pulse=None):
         sw, sh = self.screen.get_size()
         base_x = area_x if area_x is not None else int(sw * 0.08)
         base_y = area_y if area_y is not None else int(sh * 0.52)
@@ -110,16 +179,14 @@ class KeyboardView:
             default=0,
         )
 
-        show_legend = is_heatmap or self.show_finger_zones
+        show_legend = is_heatmap or self.show_finger_zones or self.show_live_heatmap
         legend_reserve = 28 if show_legend else 0
         usable_h = max(120, base_h - legend_reserve)
         num_rows = 5
         gap = 6
 
-        # Compute generous proportional key unit size to fill available space
         unit_w = (base_w - gap) / TOTAL_ROW_UNITS
         unit_h = (usable_h - gap) / num_rows
-        # Allow slightly taller keys without looking stretched
         key_unit_h = min(unit_h, unit_w * 0.92)
         key_unit_w = min(unit_w, key_unit_h * 1.18)
 
@@ -128,7 +195,6 @@ class KeyboardView:
         origin_x = base_x + (base_w - board_w) / 2.0
         origin_y = base_y + (usable_h - board_h) / 2.0
 
-        # Subtle keyboard deck chassis
         deck_rect = pygame.Rect(
             int(origin_x - 10),
             int(origin_y - 10),
@@ -141,6 +207,7 @@ class KeyboardView:
         font_size = max(12, min(19, int(key_unit_h * 0.30)))
         key_font = self._get_key_font(font_size)
         mod_font = self._get_key_font(max(11, font_size - 3))
+        now_ticks = pygame.time.get_ticks()
 
         for key_id, (row_idx, col_x, width_u, label) in KEYBOARD_LAYOUT.items():
             x = int(origin_x + col_x * key_unit_w + gap / 2)
@@ -149,39 +216,74 @@ class KeyboardView:
             h = max(22, int(key_unit_h - gap))
 
             state = self.key_states.get(key_id, 'default')
+            is_held = (not is_heatmap) and (key_id in self.held_keys)
             is_target = (not is_heatmap) and (key_id in self.target_keys)
             err_cnt = 0
+            border_w = 1
+            heat_val = self.session_heat.get(key_id, 0.0) if (self.show_live_heatmap and not is_heatmap and len(key_id) == 1) else 0.0
+
+            if self.show_finger_zones:
+                zone = FINGER_ZONES.get(key_id, 'thumb')
+                rest_color = FINGER_ZONE_COLORS.get(zone, COLORS['key_default'])
+            else:
+                rest_color = COLORS['key_default']
+            rest_text = theme.TEXT_PRIMARY if len(label) == 1 else theme.TEXT_SECONDARY
 
             if is_heatmap:
                 if len(key_id) == 1:
                     err_cnt = heatmap_counts.get(key_id.upper(), 0)
                     color = self._heatmap_color(err_cnt, max_err)
                     border_color = theme.BORDER_HOVER if err_cnt > 0 else theme.BORDER_SUBTLE
+                    if max_err > 0 and err_cnt > 0:
+                        border_w = 1 + int(round((err_cnt / float(max_err)) * 3))
                     text_color = theme.TEXT_PRIMARY
                 else:
                     color = theme.SURFACE_KEYCAP
                     border_color = theme.BORDER_SUBTLE
                     text_color = theme.TEXT_MUTED
             elif state in ('correct', 'wrong', 'pressed'):
-                color = COLORS[f'key_{state}']
-                text_color = theme.TEXT_ON_ACCENT if state == 'correct' else theme.TEXT_PRIMARY
-                border_color = color
+                blend = self._flash_blend(key_id, state, now_ticks)
+                base_bg = COLORS['key_target'] if is_target else rest_color
+                base_txt = COLORS['text_dark'] if is_target else rest_text
+                flash_fg = theme.TEXT_ON_ACCENT if state == 'correct' else theme.TEXT_PRIMARY
+                color = self._lerp_color(base_bg, COLORS[f'key_{state}'], blend)
+                text_color = self._lerp_color(base_txt, flash_fg, blend)
+                border_color = self._lerp_color(theme.BORDER_SUBTLE, COLORS[f'key_{state}'], blend)
             elif is_target:
                 color = COLORS['key_target']
                 text_color = COLORS['text_dark']
                 border_color = theme.ACCENT_GOLD_SOFT
+                border_w = 2
             else:
-                if self.show_finger_zones:
-                    zone = FINGER_ZONES.get(key_id, 'thumb')
-                    color = FINGER_ZONE_COLORS.get(zone, COLORS['key_default'])
-                else:
-                    color = COLORS['key_default']
-                text_color = theme.TEXT_PRIMARY if len(label) == 1 else theme.TEXT_SECONDARY
+                color = rest_color
+                text_color = rest_text
                 border_color = theme.BORDER_SUBTLE
 
-            rect = pygame.Rect(x, y, w, h)
+            # Growing, brightening problem-key border on top (non-color-only indicator)
+            if heat_val > 0.05:
+                hb_w, hb_col = self._heat_border_style(heat_val)
+                border_w = max(border_w, hb_w)
+                border_color = hb_col
+
+            # Built-in 2px tactile press depth sustained while key is physically held
+            dip_y = 2 if is_held else 0
+            rect = pygame.Rect(x, y + dip_y, w, h)
             pygame.draw.rect(self.screen, color, rect, border_radius=7)
-            pygame.draw.rect(self.screen, border_color, rect, width=1, border_radius=7)
+            pygame.draw.rect(self.screen, border_color, rect, width=border_w, border_radius=7)
+
+            # Expanding red pulse ring around the target keycap synced with the missed letter above
+            if (not is_heatmap) and miss_pulse is not None and is_target:
+                expand = int(round(miss_pulse * 5))
+                pulse_rect = rect.inflate(expand * 2, expand * 2)
+                pulse_w = 1 + int(round(miss_pulse * 3))  # 1px -> 4px breathing
+                pygame.draw.rect(self.screen, theme.ERROR_FG, pulse_rect, width=pulse_w, border_radius=9)
+
+            # Optional proportional heat gauge bar inside the top edge of hot keys
+            if self.show_heat_bars and heat_val > 0.05:
+                bar_max_w = max(8, w - 16)
+                bar_fill_w = max(4, int(round(bar_max_w * heat_val)))
+                bar_rect = pygame.Rect(rect.left + 8, rect.top + border_w + 3, bar_fill_w, 3)
+                pygame.draw.rect(self.screen, border_color, bar_rect, border_radius=1)
 
             # Subtle homing bars on F and J keys
             if (not is_heatmap) and key_id in ('F', 'J'):
@@ -199,11 +301,36 @@ class KeyboardView:
             else:
                 self.screen.blit(text_surf, text_surf.get_rect(center=rect.center))
 
-        # Optional compact legend strip
         if is_heatmap:
             self._draw_heatmap_legend(int(origin_x + board_w / 2), int(deck_rect.bottom + 14), max_err)
+        elif self.show_live_heatmap:
+            self._draw_live_heatmap_legend(int(origin_x + board_w / 2), int(deck_rect.bottom + 14))
         elif self.show_finger_zones:
             self._draw_finger_legend(int(origin_x + board_w / 2), int(deck_rect.bottom + 14))
+
+    def _draw_live_heatmap_legend(self, center_x, center_y):
+        samples = [
+            ("Normal", 1, theme.BORDER_SUBTLE),
+            ("Warm",   3, (242, 200, 110)),
+            ("Hot",    5, (255, 178, 168)),
+        ]
+        gap = 20
+        items = []
+        total_w = 0
+        for name, bw, bcol in samples:
+            t_surf = self.legend_font.render(name, True, theme.TEXT_MUTED)
+            item_w = 18 + 6 + t_surf.get_width()
+            items.append((name, bw, bcol, t_surf, item_w))
+            total_w += item_w
+        total_w += gap * (len(items) - 1)
+
+        x = center_x - total_w // 2
+        for _, bw, bcol, t_surf, item_w in items:
+            swatch = pygame.Rect(x, center_y - 7, 18, 14)
+            pygame.draw.rect(self.screen, theme.SURFACE_KEYCAP, swatch, border_radius=3)
+            pygame.draw.rect(self.screen, bcol, swatch, width=bw, border_radius=3)
+            self.screen.blit(t_surf, t_surf.get_rect(midleft=(swatch.right + 6, center_y)))
+            x += item_w + gap
 
     def _draw_heatmap_legend(self, center_x, center_y, max_err):
         swatches = [

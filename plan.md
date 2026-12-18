@@ -3,6 +3,12 @@
 Tracks active branch milestones, completed work, and upcoming feature branches.
 For broader long-term ideas see [`backlog.md`](backlog.md); for bugs see [`bugs.md`](bugs.md).
 
+> **Design Principle — Accessibility (Colorblind-Friendly)**
+> Never rely on **color alone** to convey state or feedback. Always pair color with a non-color cue such as border thickness, brightness/luminance contrast, shape/meter bars, position, icons, or text labels (e.g., live heat grows a thicker, brighter border + heat bar instead of recoloring the whole keycap).
+>
+> **Design Principle — Keyboard-First (+ Mouse-Friendly)**
+> The entire application should be navigable and usable **without lifting hands from the keyboard** (arrow keys, dedicated shortcut keys, `Enter`/`Space`/`Esc`). Always pair keyboard controls with clean mouse hover/click support.
+
 ---
 
 ## Completed on `NewUIdesign`

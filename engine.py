@@ -40,6 +40,7 @@ class TypingEngine:
         self.wpm_history = []
         self.last_wpm_sample_time = 0.0
         self.target_error_keys = None
+        self.consecutive_misses = 0
         
         self.is_paused = False
         self.pause_start_time = 0.0
@@ -107,6 +108,7 @@ class TypingEngine:
         self.last_metrics_calc_time = 0.0
         self.wpm_history = []
         self.last_wpm_sample_time = 0.0
+        self.consecutive_misses = 0
 
     def update(self):
         """Update timer and calculate live metrics."""
@@ -205,12 +207,14 @@ class TypingEngine:
                 word.chars[self.current_char_idx].state = CharState.CORRECT
                 word.chars[self.current_char_idx].typed_char = key_char
                 self.correct_keystrokes += 1
+                self.consecutive_misses = 0
                 self.current_char_idx += 1
                 word.typed_len = self.current_char_idx
             else:
                 word.chars[self.current_char_idx].state = CharState.INCORRECT
                 word.chars[self.current_char_idx].typed_char = key_char
                 self._record_error(expected, key_char)
+                self.consecutive_misses += 1
 
                 if self.input_mode == InputMode.MODE_A:
                     # Mode A: stop_on_error - index does NOT advance
@@ -254,10 +258,13 @@ class TypingEngine:
         # Advance to next word
         self.current_word_idx += 1
         self.current_char_idx = 0
+        self.consecutive_misses = 0
 
     def _handle_backspace(self):
         if self.input_mode == InputMode.MODE_A:
             return  # Backspace is disabled in stop_on_error mode
+
+        self.consecutive_misses = 0
 
         word = self.words[self.current_word_idx]
 

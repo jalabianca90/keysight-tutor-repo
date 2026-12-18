@@ -22,6 +22,7 @@ class AppScreenState:
     LESSONS_MODE = "lessons_mode"
     STATS_VIEW = "stats_view"
     SETTINGS_VIEW = "settings_view"
+    FEEDBACK_SETTINGS_VIEW = "feedback_settings_view"
 
 TOP_200_WORDS = [
     "the", "be", "of", "and", "a", "to", "in", "he", "have", "it",
