@@ -798,5 +798,25 @@
             }
         },
         "timestamp": "2026-12-18 20:48:11"
+    },
+    {
+        "test_category": "endless",
+        "target_val": 9,
+        "duration_sec": 24.31,
+        "wpm": 20.73,
+        "accuracy": 89.36,
+        "errors": 5,
+        "error_map": {
+            "o": {
+                "p": 1,
+                "r": 1,
+                ";": 1,
+                "d": 1
+            },
+            "n": {
+                "k": 1
+            }
+        },
+        "timestamp": "2026-12-19 08:45:46"
     }
 ]

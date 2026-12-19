@@ -61,15 +61,24 @@ Instead of jumping straight into a single hardcoded activity when clicking a mod
 - [x] **Shared Module Hub Framework (`hub_ui.py`):**
   - Consistent header, `← Menu` back navigation (`Esc` / `Backspace`), responsive 2-column sectioned cards, keyboard + mouse hitboxes, and colorblind-friendly focus cues.
 - [x] **Practice Module Hub (`feat/practice-hub`):**
-  - **Free Practice (Endless):** Endless typing sandbox (`TestCategory.ENDLESS`) with live virtual keyboard, finger-zone guides, live heatmap, and Pause → Finish & Summary.
-  - **Weak-Key Drills:** Auto-weighted word sets focused on top mistyped keys from `session_logs.json` with a live `TARGET KEYS` chip.
-  - **Falling Words (`practice_games.py`):** Arcade word-drop survival with lock-on typing, 5 lives, wave speed ramp, score popups, and Game Over summary.
-  - **Combo Streak Sprint (`practice_games.py`):** Timed `30s`/`60s` accuracy-streak multiplier challenge (`1x` → `4x MAX`) with visual combo meter bar.
-  - *Review notes (2026-12-18):*
+  - **Hub Layout Redesign (3-Column Hero + Exercise Grid):**
+    - **Top Half (3-Column Hero / Preview Panel):** Left column with exercise title, mode-specific description, synced `Endless | Ranked` toggle, and Start button; middle column with **Top 5 High Scores** for the active mode; right column with a live gameplay preview animation.
+    - **Bottom Half (Exercise Grid):** 3-column (or 2-column on narrow windows) grid targeting a 6-exercise roster, showing each exercise's icon, name, top score, and an inline `Endless | Ranked` mode toggle (defaulting to `Endless`).
+    - **Two-Step Card Selection & Launch Flow:** Highlighting a card and pressing `Enter` (or clicking it once) enters an armed mode-select state with a Key-Burner-style pulsing border on both the card and Hero toggles; `←`/`→` (or clicking the pills) switches between `Endless` and `Ranked`, and pressing `Enter` / clicking the card again launches the exercise (`Esc` cancels mode select). *(Separate exercise sub-pages deferred/kept in reserve if needed later.)*
+  - **Dual-Mode Design:** Every exercise supports two versions — a chill **Practice / Endless** mode (e.g., custom speed, no fail state) and a **Ranked** game mode with scoring, game-over criteria, and persisted Top 5 high scores.
+  - **Exercise 1 — *Key Burner* / *Hot Keys* (formerly Free Practice):**
+    - *Endless:* Adaptive typing sandbox (`TestCategory.ENDLESS`) with live virtual keyboard, finger-zone guides, live heatmap, and Pause → Finish & Summary.
+    - *Ranked:* Fire-fighting / heat-management game mode tied to Live Heat, with scoring and overheat game-over criteria.
+  - **Exercise 2 — Falling Words (`practice_games.py`):** Preserved classic descending-word arcade survival (lock-on typing, 5 lives, wave speed ramp in Ranked; relaxed no-lives mode in Endless).
+  - **Exercise 3 — Split-Hand Falling Letters (`practice_games.py`, upcoming):**
+    - *3-Column Layout:* Left column for left-hand letters (aligned to their keyboard horizontal positions), right column for right-hand letters (aligned to their keyboard horizontal positions), and center column with a full-word display (to read ahead as speed ramps) + mini visual keyboard.
+    - *Ranked:* Individual letters drop one at a time in order, ramping in speed, with a bottom danger line.
+    - *Endless:* Custom speed options and no bottom line.
+  - **Exercise 4 — Combo Streak Sprint (`practice_games.py`):** Timed `30s`/`60s` accuracy-streak multiplier challenge (`1x` → `4x MAX`) with visual combo meter bar (plus Endless flow mode).
+  - **Exercises 5–6 (TBD):** Brainstorm and design 2 additional exercises/games to fill out the 6-exercise roster.
+  - *Review notes (2026-12-18 / 2026-12-19):*
     - **Bug logged (`BUG-006`):** No keys currently register in Falling Words or Combo Streak Sprint.
-    - **Weak-Key Drills reconsideration:** May be redundant/less accurate compared to Endless Free Practice's adaptive live-heat loop — consider removing or rethinking.
-    - **Future goal:** Design additional Practice exercises and game modes that match the usefulness and polish of Endless Free Practice.
-  - *Next expansions:* Bigram/trigram drills & custom word lists.
+    - **Weak-Key Drills reconsideration:** May be redundant/less accurate compared to Key Burner / Hot Keys' adaptive live-heat loop — consider removing or rethinking.
 - [ ] **Lessons Module Hub (`feat/lessons-mode`):**
   - **Structured Tracks:** Home Row, Top Row, Bottom Row, Shift & Capitalization, Numbers & Symbols.
   - **Adaptive Progression:** Keybr-style accuracy-gated unlocks with per-key mastery indicators.

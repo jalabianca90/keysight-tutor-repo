@@ -2,7 +2,7 @@
     "theme": "monkey_dark",
     "zen_typing": false,
     "finger_zones": true,
-    "live_heatmap": false,
+    "live_heatmap": true,
     "heat_bars": false,
     "flash_release_ms": 280,
     "other_flash_release_ms": 0,

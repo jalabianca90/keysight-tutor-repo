@@ -268,10 +268,23 @@ def main():
     home_selected_idx = 0
     HOME_ITEMS = 6
 
-    practice_hub_spec = hub_ui.build_practice_hub_spec()
+    practice_hub_spec = hub_ui.build_practice_hub_spec(scores=stats_manager.load_practice_scores())
     practice_hub_selected_idx = 0
-    hub_item_rects = []
-    hub_back_rect = None
+    practice_hub_mode_focus = False
+    practice_hub_modes = {
+        "key_burner": "endless",
+        "falling_words": "endless",
+        "falling_letters": "endless",
+        "combo_sprint": "endless",
+    }
+    practice_hub_hitboxes = {
+        "back_rect": None,
+        "hero_start_rect": None,
+        "hero_endless_rect": None,
+        "hero_ranked_rect": None,
+        "cards": [],
+        "cols": 3,
+    }
     game_gameover_selected_idx = 0
 
     pause_open = False
@@ -298,26 +311,22 @@ def main():
         return keys[:limit]
 
     def open_practice_hub():
-        nonlocal app_screen, practice_hub_spec, practice_hub_selected_idx, pause_open
+        nonlocal app_screen, practice_hub_spec, practice_hub_selected_idx, practice_hub_mode_focus, pause_open
         pause_open = False
-        practice_hub_spec = hub_ui.build_practice_hub_spec(weak_keys=_get_history_weak_keys())
-        practice_hub_selected_idx = 0
+        practice_hub_mode_focus = False
+        practice_hub_spec = hub_ui.build_practice_hub_spec(scores=stats_manager.load_practice_scores())
+        n_items = len(hub_ui.flatten_hub_items(practice_hub_spec))
+        practice_hub_selected_idx = max(0, min(practice_hub_selected_idx, max(0, n_items - 1)))
         app_screen = AppScreenState.PRACTICE_HUB
 
-    def launch_practice_item(item_id):
-        nonlocal app_screen, pause_open, game_gameover_selected_idx
+    def launch_practice_item(item_id, mode="endless"):
+        nonlocal app_screen, pause_open, practice_hub_mode_focus, game_gameover_selected_idx
         pause_open = False
+        practice_hub_mode_focus = False
         game_gameover_selected_idx = 0
-        if item_id == "free_practice":
+        if item_id == "key_burner":
             practice_engine.test_category = TestCategory.ENDLESS
             practice_engine.reset(target_error_keys=[])
-            reset_renderer_anims(renderer)
-            keyboard_view.clear_states()
-            app_screen = AppScreenState.PRACTICE_MODE
-        elif item_id == "weak_keys":
-            weak = _get_history_weak_keys() or ["q", "z", "x", "p", "b", "v"]
-            practice_engine.test_category = TestCategory.WORDS
-            practice_engine.reset(target_error_keys=weak)
             reset_renderer_anims(renderer)
             keyboard_view.clear_states()
             app_screen = AppScreenState.PRACTICE_MODE
@@ -366,11 +375,6 @@ def main():
                     for rect, idx in renderer.home_item_rects:
                         if rect.collidepoint(mx, my):
                             home_selected_idx = idx
-                            break
-                elif app_screen == AppScreenState.PRACTICE_HUB:
-                    for rect, idx, _ in hub_item_rects:
-                        if rect.collidepoint(mx, my):
-                            practice_hub_selected_idx = idx
                             break
                 elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
                     if pause_open:
@@ -447,15 +451,50 @@ def main():
                 elif app_screen == AppScreenState.PRACTICE_HUB:
                     hub_items = hub_ui.flatten_hub_items(practice_hub_spec)
                     n_hub = len(hub_items)
-                    if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
-                        app_screen = AppScreenState.HOME_MENU
-                    elif event.key in (pygame.K_UP, pygame.K_w):
-                        practice_hub_selected_idx = (practice_hub_selected_idx - 1) % n_hub
-                    elif event.key in (pygame.K_DOWN, pygame.K_s):
-                        practice_hub_selected_idx = (practice_hub_selected_idx + 1) % n_hub
-                    elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
-                        if 0 <= practice_hub_selected_idx < n_hub:
-                            launch_practice_item(hub_items[practice_hub_selected_idx]["id"])
+                    cols = practice_hub_hitboxes.get("cols", 3)
+                    sel_item = hub_items[practice_hub_selected_idx] if 0 <= practice_hub_selected_idx < n_hub else None
+
+                    if practice_hub_mode_focus and sel_item is not None:
+                        sid = sel_item["id"]
+                        if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+                            practice_hub_mode_focus = False
+                        elif event.key in (pygame.K_LEFT, pygame.K_a):
+                            practice_hub_modes[sid] = "endless"
+                        elif event.key in (pygame.K_RIGHT, pygame.K_d):
+                            practice_hub_modes[sid] = "ranked"
+                        elif event.key in (pygame.K_SPACE, pygame.K_TAB):
+                            curr_m = practice_hub_modes.get(sid, "endless")
+                            practice_hub_modes[sid] = "ranked" if curr_m == "endless" else "endless"
+                        elif event.key in (pygame.K_UP, pygame.K_w) and n_hub:
+                            practice_hub_mode_focus = False
+                            practice_hub_selected_idx = (practice_hub_selected_idx - cols) % n_hub
+                        elif event.key in (pygame.K_DOWN, pygame.K_s) and n_hub:
+                            practice_hub_mode_focus = False
+                            practice_hub_selected_idx = (practice_hub_selected_idx + cols) % n_hub
+                        elif event.key == pygame.K_RETURN:
+                            if sel_item.get("playable", False):
+                                launch_practice_item(sid, mode=practice_hub_modes.get(sid, "endless"))
+                            else:
+                                practice_hub_mode_focus = False
+                    else:
+                        if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+                            app_screen = AppScreenState.HOME_MENU
+                        elif event.key in (pygame.K_LEFT, pygame.K_a) and n_hub:
+                            practice_hub_selected_idx = (practice_hub_selected_idx - 1) % n_hub
+                        elif event.key in (pygame.K_RIGHT, pygame.K_d) and n_hub:
+                            practice_hub_selected_idx = (practice_hub_selected_idx + 1) % n_hub
+                        elif event.key in (pygame.K_UP, pygame.K_w) and n_hub:
+                            practice_hub_selected_idx = (practice_hub_selected_idx - cols) % n_hub
+                        elif event.key in (pygame.K_DOWN, pygame.K_s) and n_hub:
+                            practice_hub_selected_idx = (practice_hub_selected_idx + cols) % n_hub
+                        elif event.key in (pygame.K_SPACE, pygame.K_TAB) and sel_item is not None:
+                            if sel_item.get("has_modes", sel_item.get("playable", False)):
+                                sid = sel_item["id"]
+                                curr_m = practice_hub_modes.get(sid, "endless")
+                                practice_hub_modes[sid] = "ranked" if curr_m == "endless" else "endless"
+                        elif event.key == pygame.K_RETURN and sel_item is not None:
+                            if sel_item.get("has_modes", sel_item.get("playable", False)):
+                                practice_hub_mode_focus = True
 
                 # ── STATS VIEW ────────────────────────────────────────────────
                 elif app_screen == AppScreenState.STATS_VIEW:
@@ -467,33 +506,6 @@ def main():
                         stats_tab_idx = (stats_tab_idx + 1) % STATS_TABS
 
                 # ── SETTINGS VIEW ─────────────────────────────────────────────
-                elif app_screen == AppScreenState.PRACTICE_HUB:
-                    for rect, idx, _ in hub_item_rects:
-                        if rect.collidepoint(mx, my):
-                            practice_hub_selected_idx = idx
-                            break
-                elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
-                    if pause_open:
-                        for rect, idx in falling_game.pause_item_rects:
-                            if rect.collidepoint(mx, my):
-                                pause_selected_idx = idx
-                                break
-                    elif falling_game.is_game_over:
-                        for i, (rect, _) in enumerate(falling_game.gameover_button_rects):
-                            if rect.collidepoint(mx, my):
-                                game_gameover_selected_idx = i
-                                break
-                elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
-                    if pause_open:
-                        for rect, idx in combo_game.pause_item_rects:
-                            if rect.collidepoint(mx, my):
-                                pause_selected_idx = idx
-                                break
-                    elif combo_game.is_finished:
-                        for i, (rect, _) in enumerate(combo_game.gameover_button_rects):
-                            if rect.collidepoint(mx, my):
-                                game_gameover_selected_idx = i
-                                break
                 elif app_screen == AppScreenState.SETTINGS_VIEW:
                     if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
                         settings_manager.save_settings(settings)
@@ -853,13 +865,51 @@ def main():
                             break
 
                 elif app_screen == AppScreenState.PRACTICE_HUB:
-                    if hub_back_rect and hub_back_rect.collidepoint(mx, my):
+                    hub_items = hub_ui.flatten_hub_items(practice_hub_spec)
+                    sel_item = hub_items[practice_hub_selected_idx] if 0 <= practice_hub_selected_idx < len(hub_items) else None
+                    back_r = practice_hub_hitboxes.get("back_rect")
+                    hero_start_r = practice_hub_hitboxes.get("hero_start_rect")
+                    hero_end_r = practice_hub_hitboxes.get("hero_endless_rect")
+                    hero_rnk_r = practice_hub_hitboxes.get("hero_ranked_rect")
+
+                    if back_r and back_r.collidepoint(mx, my):
+                        practice_hub_mode_focus = False
                         app_screen = AppScreenState.HOME_MENU
+                    elif hero_end_r and hero_end_r.collidepoint(mx, my) and sel_item is not None:
+                        practice_hub_modes[sel_item["id"]] = "endless"
+                        practice_hub_mode_focus = True
+                    elif hero_rnk_r and hero_rnk_r.collidepoint(mx, my) and sel_item is not None:
+                        practice_hub_modes[sel_item["id"]] = "ranked"
+                        practice_hub_mode_focus = True
+                    elif hero_start_r and hero_start_r.collidepoint(mx, my) and sel_item is not None:
+                        if sel_item.get("playable", False):
+                            sid = sel_item["id"]
+                            launch_practice_item(sid, mode=practice_hub_modes.get(sid, "endless"))
                     else:
-                        for rect, idx, item_id in hub_item_rects:
-                            if rect.collidepoint(mx, my):
-                                practice_hub_selected_idx = idx
-                                launch_practice_item(item_id)
+                        for card in practice_hub_hitboxes.get("cards", []):
+                            if card["endless_rect"] and card["endless_rect"].collidepoint(mx, my):
+                                practice_hub_selected_idx = card["idx"]
+                                practice_hub_modes[card["id"]] = "endless"
+                                practice_hub_mode_focus = True
+                                break
+                            if card["ranked_rect"] and card["ranked_rect"].collidepoint(mx, my):
+                                practice_hub_selected_idx = card["idx"]
+                                practice_hub_modes[card["id"]] = "ranked"
+                                practice_hub_mode_focus = True
+                                break
+                            if card["rect"].collidepoint(mx, my):
+                                if (
+                                    practice_hub_selected_idx == card["idx"]
+                                    and practice_hub_mode_focus
+                                    and card["playable"]
+                                ):
+                                    launch_practice_item(
+                                        card["id"],
+                                        mode=practice_hub_modes.get(card["id"], "endless"),
+                                    )
+                                else:
+                                    practice_hub_selected_idx = card["idx"]
+                                    practice_hub_mode_focus = bool(card["has_modes"])
                                 break
 
                 elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
@@ -940,33 +990,6 @@ def main():
                                 stats_tab_idx = t_idx
                                 break
 
-                elif app_screen == AppScreenState.PRACTICE_HUB:
-                    for rect, idx, _ in hub_item_rects:
-                        if rect.collidepoint(mx, my):
-                            practice_hub_selected_idx = idx
-                            break
-                elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
-                    if pause_open:
-                        for rect, idx in falling_game.pause_item_rects:
-                            if rect.collidepoint(mx, my):
-                                pause_selected_idx = idx
-                                break
-                    elif falling_game.is_game_over:
-                        for i, (rect, _) in enumerate(falling_game.gameover_button_rects):
-                            if rect.collidepoint(mx, my):
-                                game_gameover_selected_idx = i
-                                break
-                elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
-                    if pause_open:
-                        for rect, idx in combo_game.pause_item_rects:
-                            if rect.collidepoint(mx, my):
-                                pause_selected_idx = idx
-                                break
-                    elif combo_game.is_finished:
-                        for i, (rect, _) in enumerate(combo_game.gameover_button_rects):
-                            if rect.collidepoint(mx, my):
-                                game_gameover_selected_idx = i
-                                break
                 elif app_screen == AppScreenState.SETTINGS_VIEW:
                     if renderer.settings_back_rect and renderer.settings_back_rect.collidepoint(mx, my):
                         close_settings()
@@ -1112,9 +1135,11 @@ def main():
 
         # ── Render ────────────────────────────────────────────────────────────
         if app_screen == AppScreenState.PRACTICE_HUB:
-            hub_item_rects, hub_back_rect = hub_ui.draw_module_hub(
+            practice_hub_hitboxes = hub_ui.draw_practice_hub(
                 screen, renderer.font_mgr, practice_hub_spec,
-                practice_hub_selected_idx, mouse_pos=mouse_pos,
+                practice_hub_selected_idx, practice_hub_modes,
+                mode_focus=practice_hub_mode_focus,
+                mouse_pos=mouse_pos,
             )
         elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
             falling_game.draw(
