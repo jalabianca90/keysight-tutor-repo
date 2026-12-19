@@ -594,22 +594,31 @@ def draw_practice_hub(screen, font_mgr, spec, selected_idx, exercise_modes,
     center_x = sw // 2
     now_t = pygame.time.get_ticks() / 1000.0
 
-    # Top-left Back button
+    # Top-left Back button (keyboard focusable when selected_idx == -1)
+    is_back_sel = (selected_idx == -1)
     back_label = font_mgr.font_nav.render("← Menu", True, theme.TEXT_SECONDARY)
     back_rect = pygame.Rect(32, 24, back_label.get_width() + 26, 34)
     is_back_hover = back_rect.collidepoint(mouse_pos)
+    back_active = is_back_sel or is_back_hover
     pygame.draw.rect(
         screen,
-        theme.SURFACE_CARD_HOVER if is_back_hover else theme.SURFACE_CARD,
+        theme.SURFACE_CARD_HOVER if back_active else theme.SURFACE_CARD,
         back_rect, border_radius=8,
     )
     pygame.draw.rect(
         screen,
-        theme.BORDER_ACCENT if is_back_hover else theme.BORDER_SUBTLE,
-        back_rect, width=1, border_radius=8,
+        theme.BORDER_ACCENT if back_active else theme.BORDER_SUBTLE,
+        back_rect, width=2 if is_back_sel else 1, border_radius=8,
     )
-    back_txt = font_mgr.font_nav.render(
-        "← Menu", True, theme.ACCENT_GOLD_SOFT if is_back_hover else theme.TEXT_SECONDARY
+    if is_back_sel:
+        pygame.draw.rect(
+            screen, theme.ACCENT_GOLD,
+            pygame.Rect(back_rect.x + 1, back_rect.y + 8, 3, back_rect.h - 16),
+            border_radius=2,
+        )
+    back_font = font_mgr.font_nav_bold if is_back_sel else font_mgr.font_nav
+    back_txt = back_font.render(
+        "← Menu", True, theme.ACCENT_GOLD_SOFT if back_active else theme.TEXT_SECONDARY
     )
     screen.blit(back_txt, back_txt.get_rect(center=back_rect.center))
 
@@ -632,8 +641,8 @@ def draw_practice_hub(screen, font_mgr, spec, selected_idx, exercise_modes,
             "cols": 3,
         }
 
-    selected_idx = max(0, min(selected_idx, len(items) - 1))
-    sel_item = items[selected_idx]
+    display_idx = 0 if selected_idx < 0 else min(selected_idx, len(items) - 1)
+    sel_item = items[display_idx]
     sel_id = sel_item["id"]
     sel_mode = exercise_modes.get(sel_id, "endless")
     sel_playable = sel_item.get("playable", not sel_item.get("coming_soon", False))
@@ -870,10 +879,12 @@ def draw_practice_hub(screen, font_mgr, spec, selected_idx, exercise_modes,
         })
 
     # Contextual Footer Controls Hint
-    if mode_focus:
+    if is_back_sel:
+        footer = "↓ / tab return to exercises   ·   enter / esc main menu"
+    elif mode_focus:
         footer = "←/→ choose Endless or Ranked   ·   enter start   ·   esc cancel"
     else:
-        footer = "←/→/↑/↓ highlight card   ·   enter choose mode   ·   esc back"
+        footer = "←/→/↑/↓ highlight card   ·   ↑ from top row: Menu   ·   enter choose mode   ·   esc back"
     f_surf = font_mgr.font_small.render(footer, True, theme.TEXT_MUTED)
     screen.blit(f_surf, f_surf.get_rect(center=(center_x, sh - 20)))
 

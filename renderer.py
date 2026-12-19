@@ -60,6 +60,7 @@ class Renderer:
 
         # Unified interactive hitboxes (populated each frame during render)
         self.home_item_rects = []       # [(pygame.Rect, idx), ...]
+        self.home_exit_rect = None      # pygame.Rect or None
         self.nav_hitboxes = []          # [(pygame.Rect, action, value), ...]
         self.pause_item_rects = []      # [(pygame.Rect, idx), ...]
         self.results_button_rects = []  # [(pygame.Rect, action), ...]
@@ -116,6 +117,7 @@ class Renderer:
 
         sw, sh = self.screen.get_size()
         self.home_item_rects = []
+        self.home_exit_rect = None
         self.nav_hitboxes = []
         self.pause_item_rects = []
         self.results_button_rects = []
@@ -201,113 +203,360 @@ class Renderer:
     # ─────────────────────────────────────────────────────────────────────────
 
     def _draw_home_menu(self, sw, sh, selected_idx, mouse_pos):
-        """Render the refined minimal Linear/Monkeytype Home Hub."""
+        """Render the redesigned Main Menu: Top-left Exit, Hero with animated icon backdrop, 2x3 module grid."""
         self.screen.fill(theme.BG_CANVAS)
         center_x = sw // 2
+        now_t = pygame.time.get_ticks() / 1000.0
 
         menu_items = [
-            ("lessons",  "Lessons",     "Progressive finger drills",       "SOON"),
-            ("practice", "Practice",    "Live virtual keyboard guidance",  None),
-            ("test",     "Evaluations", "Timed & word-count speed runs",   None),
-            ("stats",    "Stats",       "Session history & key analytics", None),
-            ("settings", "Settings",    "Display & typing preferences",    None),
-            ("exit",     "Exit",        "Close KeySight",                  None),
+            ("lessons",  "Lessons",     "Progressive finger drills",          "SOON"),
+            ("practice", "Practice",    "Exercises, drills & typing games",   None),
+            ("test",     "Evaluations", "Timed & word-count speed runs",      None),
+            ("stats",    "Stats",       "Session history & key analytics",    None),
+            ("settings", "Settings",    "Display & typing preferences",       None),
+            ("story",    "Story Mode",  "Generative AI interactive story",    "SOON"),
         ]
 
-        card_w = min(480, sw - 64)
-        item_h = 56
-        item_gap = 8
-        list_total_h = len(menu_items) * item_h + (len(menu_items) - 1) * item_gap
+        # Top-left Exit button (keyboard focusable when selected_idx == -1)
+        exit_lbl = self.font_mgr.font_nav.render("Exit", True, theme.TEXT_SECONDARY)
+        exit_rect = pygame.Rect(32, 24, exit_lbl.get_width() + 44, 34)
+        self.home_exit_rect = exit_rect
+        is_exit_sel = (selected_idx == -1)
+        is_exit_hover = exit_rect.collidepoint(mouse_pos)
+        exit_active = is_exit_sel or is_exit_hover
 
-        # Vertically balance header + menu list
-        header_h = 100
-        total_block_h = header_h + list_total_h
-        block_top = max(36, (sh - total_block_h) // 2 - 12)
-
-        # Brand Header
-        title_surf = self.font_mgr.font_title.render("KEYSIGHT", True, theme.TEXT_PRIMARY)
-        title_rect = title_surf.get_rect(center=(center_x, block_top + 22))
-        self.screen.blit(title_surf, title_rect)
-
-        # Minimal warm gold accent bar under title
-        accent_w = 36
         pygame.draw.rect(
-            self.screen, theme.ACCENT_GOLD,
-            pygame.Rect(center_x - accent_w // 2, title_rect.bottom + 8, accent_w, 3),
-            border_radius=2
+            self.screen,
+            theme.SURFACE_CARD_HOVER if exit_active else theme.SURFACE_CARD,
+            exit_rect, border_radius=8,
         )
+        pygame.draw.rect(
+            self.screen,
+            theme.ERROR_FG if is_exit_sel else (theme.BORDER_HOVER if is_exit_hover else theme.BORDER_SUBTLE),
+            exit_rect, width=2 if is_exit_sel else 1, border_radius=8,
+        )
+        if is_exit_sel:
+            pygame.draw.rect(
+                self.screen, theme.ERROR_FG,
+                pygame.Rect(exit_rect.x + 1, exit_rect.y + 8, 3, exit_rect.h - 16),
+                border_radius=2,
+            )
+        exit_icon_col = theme.ERROR_FG if exit_active else theme.TEXT_SECONDARY
+        ex_cx, ex_cy = exit_rect.x + 18, exit_rect.centery
+        pygame.draw.line(self.screen, exit_icon_col, (ex_cx - 4, ex_cy - 4), (ex_cx + 4, ex_cy + 4), 2)
+        pygame.draw.line(self.screen, exit_icon_col, (ex_cx + 4, ex_cy - 4), (ex_cx - 4, ex_cy + 4), 2)
+        exit_txt = self.font_mgr.font_nav_bold if is_exit_sel else self.font_mgr.font_nav
+        exit_txt_surf = exit_txt.render(
+            "Exit", True, theme.ERROR_FG if is_exit_sel else (theme.TEXT_PRIMARY if is_exit_hover else theme.TEXT_SECONDARY)
+        )
+        self.screen.blit(exit_txt_surf, exit_txt_surf.get_rect(midleft=(exit_rect.x + 30, exit_rect.centery)))
 
-        tagline_surf = self.font_mgr.font_small.render("VISUAL TYPING TUTOR", True, theme.TEXT_MUTED)
-        self.screen.blit(tagline_surf, tagline_surf.get_rect(center=(center_x, title_rect.bottom + 26)))
+        # Compact Header matching Practice Hub
+        title_surf = self.font_mgr.font_timer.render("KEYSIGHT", True, theme.ACCENT_GOLD)
+        self.screen.blit(title_surf, title_surf.get_rect(center=(center_x, 42)))
 
-        # Subtle full-width card-aligned hairline
-        card_x = center_x - card_w // 2
-        divider_y = block_top + header_h - 18
-        pygame.draw.line(self.screen, theme.BORDER_SUBTLE, (card_x, divider_y), (card_x + card_w, divider_y), 1)
+        # Subtle top hairline aligned to the content container
+        container_w = min(1120, sw - 56)
+        container_x = center_x - container_w // 2
+        pygame.draw.line(self.screen, theme.BORDER_SUBTLE, (container_x, 70), (container_x + container_w, 70), 1)
 
-        # Menu Cards
-        list_top = block_top + header_h
+        # Determine which icon animates in the Hero backdrop
+        if is_exit_sel:
+            hero_icon_kind = "exit"
+            hero_caption = "EXIT  ·  Press Enter to close KeySight"
+            hero_border = theme.ERROR_FG
+        else:
+            hi_idx = max(0, min(selected_idx, len(menu_items) - 1))
+            hero_icon_kind, hi_label, hi_sub, hi_badge = menu_items[hi_idx]
+            hero_caption = f"{hi_label.upper()}  ·  {hi_sub}"
+            if hi_badge == "SOON":
+                hero_caption += "  (Coming Soon)"
+            hero_border = theme.BORDER_SUBTLE if hi_badge == "SOON" else theme.BORDER_ACCENT
+
+        # ── Vertical Split: Top Hero Banner + Bottom 2x3 Module Grid ─────────
+        content_top = 86
+        content_bottom = sh - 48
+        avail_h = max(420, content_bottom - content_top)
+        section_gap = 20
+
+        hero_h = max(210, min(285, int(avail_h * 0.48)))
+        hero_rect = pygame.Rect(container_x, content_top, container_w, hero_h)
+
+        # ── TOP HALF: HERO BANNER WITH ANIMATED ICON BACKDROP ────────────────
+        pygame.draw.rect(screen_dst := self.screen, theme.SURFACE_CARD, hero_rect, border_radius=theme.RADIUS_LG)
+
+        # Animated expanded icon layer clipped strictly to hero interior
+        self._draw_home_hero_animation(hero_rect, hero_icon_kind, now_t)
+
+        # Subtle highlighted-module pill near bottom center of Hero
+        cap_surf = self.font_mgr.font_small.render(
+            hero_caption, True, theme.ERROR_FG if is_exit_sel else theme.TEXT_SECONDARY
+        )
+        cap_w = min(hero_rect.w - 40, cap_surf.get_width() + 28)
+        cap_rect = pygame.Rect(hero_rect.centerx - cap_w // 2, hero_rect.bottom - 38, cap_w, 24)
+        cap_bg = pygame.Surface((cap_rect.w, cap_rect.h), pygame.SRCALPHA)
+        pygame.draw.rect(
+            cap_bg,
+            (theme.SURFACE_PILL[0], theme.SURFACE_PILL[1], theme.SURFACE_PILL[2], 220),
+            cap_bg.get_rect(), border_radius=6,
+        )
+        pygame.draw.rect(cap_bg, hero_border, cap_bg.get_rect(), width=1, border_radius=6)
+        screen_dst.blit(cap_bg, cap_rect)
+        screen_dst.blit(cap_surf, cap_surf.get_rect(center=cap_rect.center))
+
+        # Crisp Hero outer border drawn on top of clipped animation
+        pygame.draw.rect(screen_dst, hero_border, hero_rect, width=1, border_radius=theme.RADIUS_LG)
+
+        # ── BOTTOM HALF: 2-ROW × 3-COLUMN MODULE GRID ────────────────────────
+        grid_top = hero_rect.bottom + section_gap
+        grid_hdr = self.font_mgr.font_small.render("MODULES", True, theme.TEXT_MUTED)
+        screen_dst.blit(grid_hdr, (container_x + 2, grid_top))
+        grid_y0 = grid_top + 22
+
+        cols = 3
+        rows_count = 2
+        col_gap = 14
+        row_gap = 14
+        card_w = (container_w - col_gap * (cols - 1)) // cols
+        grid_avail_h = max(160, content_bottom - grid_y0)
+        card_h = max(84, min(124, (grid_avail_h - row_gap * (rows_count - 1)) // rows_count))
+
         for i, (icon_kind, label, subtitle, badge) in enumerate(menu_items):
-            row_y = list_top + i * (item_h + item_gap)
-            card_rect = pygame.Rect(card_x, row_y, card_w, item_h)
+            r = i // cols
+            c = i % cols
+            cx = container_x + c * (card_w + col_gap)
+            cy = grid_y0 + r * (card_h + row_gap)
+            card_rect = pygame.Rect(cx, cy, card_w, card_h)
             self.home_item_rects.append((card_rect, i))
 
+            is_soon = (badge == "SOON")
             is_sel = (i == selected_idx)
             is_hovered = card_rect.collidepoint(mouse_pos)
             active = is_sel or is_hovered
 
-            bg_col = theme.SURFACE_CARD_HOVER if active else theme.SURFACE_CARD
+            if is_soon and not is_sel and not is_hovered:
+                bg_col = theme.SURFACE_PILL
+            else:
+                bg_col = theme.SURFACE_CARD_HOVER if active else theme.SURFACE_CARD
             border_col = theme.BORDER_ACCENT if is_sel else (theme.BORDER_HOVER if is_hovered else theme.BORDER_SUBTLE)
+            border_w = 2 if is_sel else 1
 
-            pygame.draw.rect(self.screen, bg_col, card_rect, border_radius=theme.RADIUS_MD)
-            pygame.draw.rect(self.screen, border_col, card_rect, width=1, border_radius=theme.RADIUS_MD)
+            pygame.draw.rect(screen_dst, bg_col, card_rect, border_radius=theme.RADIUS_MD)
+            pygame.draw.rect(screen_dst, border_col, card_rect, width=border_w, border_radius=theme.RADIUS_MD)
 
             if is_sel:
-                # Slim gold left accent indicator
                 pygame.draw.rect(
-                    self.screen, theme.ACCENT_GOLD,
-                    pygame.Rect(card_x + 1, row_y + 12, 3, item_h - 24),
-                    border_radius=2
+                    screen_dst,
+                    theme.TEXT_MUTED if is_soon else theme.ACCENT_GOLD,
+                    pygame.Rect(card_rect.x + 1, card_rect.y + 14, 4, card_h - 28),
+                    border_radius=2,
                 )
 
-            # Vector icon badge on the left
-            icon_box = pygame.Rect(card_x + 16, row_y + (item_h - 34) // 2, 34, 34)
-            icon_bg = theme.SURFACE_PILL_ACTIVE if is_sel else theme.SURFACE_KEYCAP
-            pygame.draw.rect(self.screen, icon_bg, icon_box, border_radius=7)
-            icon_col = theme.ACCENT_GOLD if is_sel else theme.TEXT_SECONDARY
+            # Icon badge (top-left of card)
+            icon_box = pygame.Rect(card_rect.x + 16, card_rect.y + 14, 38, 38)
+            icon_bg = theme.SURFACE_PILL_ACTIVE if (is_sel and not is_soon) else theme.SURFACE_KEYCAP
+            pygame.draw.rect(screen_dst, icon_bg, icon_box, border_radius=8)
+            icon_col = (
+                theme.TEXT_MUTED if (is_soon and not is_sel)
+                else (theme.ACCENT_GOLD if is_sel else theme.TEXT_SECONDARY)
+            )
             self._draw_menu_icon(icon_kind, icon_box, icon_col)
 
-            # Title & subtitle
-            text_x = icon_box.right + 14
-            lbl_col = theme.TEXT_PRIMARY if active else theme.TEXT_PRIMARY
-            if is_sel:
-                lbl_col = theme.ACCENT_GOLD_SOFT
-            lbl_surf = self.font_mgr.font_label_bold.render(label, True, lbl_col)
-            self.screen.blit(lbl_surf, (text_x, row_y + 10))
-
-            sub_col = theme.TEXT_SECONDARY if active else theme.TEXT_MUTED
-            sub_surf = self.font_mgr.font_small.render(subtitle, True, sub_col)
-            self.screen.blit(sub_surf, (text_x, row_y + 32))
-
-            # Right-side badge or subtle chevron
+            # Optional SOON pill (top-right)
             if badge:
                 b_surf = self.font_mgr.font_small.render(badge, True, theme.TEXT_MUTED)
                 b_w = b_surf.get_width() + 14
-                b_rect = pygame.Rect(card_x + card_w - b_w - 16, row_y + (item_h - 22) // 2, b_w, 22)
-                pygame.draw.rect(self.screen, theme.SURFACE_KEYCAP, b_rect, border_radius=6)
-                pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, b_rect, width=1, border_radius=6)
-                self.screen.blit(b_surf, b_surf.get_rect(center=b_rect.center))
+                b_rect = pygame.Rect(card_rect.right - b_w - 14, card_rect.y + 16, b_w, 22)
+                pygame.draw.rect(screen_dst, theme.SURFACE_KEYCAP, b_rect, border_radius=6)
+                pygame.draw.rect(screen_dst, theme.BORDER_SUBTLE, b_rect, width=1, border_radius=6)
+                screen_dst.blit(b_surf, b_surf.get_rect(center=b_rect.center))
             elif is_sel:
-                # Subtle right arrow indicator
-                ax = card_x + card_w - 22
-                ay = row_y + item_h // 2
+                ax = card_rect.right - 20
+                ay = card_rect.y + 27
                 pygame.draw.lines(
-                    self.screen, theme.ACCENT_GOLD, False,
-                    [(ax - 4, ay - 4), (ax, ay), (ax - 4, ay + 4)], 2
+                    screen_dst, theme.ACCENT_GOLD, False,
+                    [(ax - 4, ay - 4), (ax, ay), (ax - 4, ay + 4)], 2,
                 )
 
-        # Bottom hint bar with subtle keycap pills
-        self._draw_home_footer(sw, sh)
+            # Title & subtitle cleanly laid out below/beside icon
+            text_x = icon_box.right + 12
+            lbl_col = (
+                theme.TEXT_MUTED if (is_soon and not is_sel)
+                else (theme.ACCENT_GOLD_SOFT if is_sel else theme.TEXT_PRIMARY)
+            )
+            lbl_font = self.font_mgr.font_label_bold if is_sel else self.font_mgr.font_label
+            lbl_surf = lbl_font.render(label, True, lbl_col)
+            screen_dst.blit(lbl_surf, (text_x, icon_box.centery - lbl_surf.get_height() // 2))
+
+            sub_col = theme.TEXT_SECONDARY if active else theme.TEXT_MUTED
+            if is_soon and not active:
+                sub_col = theme.TEXT_DIM
+            sub_surf = self.font_mgr.font_small.render(subtitle, True, sub_col)
+            screen_dst.blit(sub_surf, (card_rect.x + 16, card_rect.bottom - 28))
+
+        # Bottom hint bar with contextual keycap pills
+        self._draw_home_footer(sw, sh, exit_focused=is_exit_sel)
+
+    def _draw_home_hero_animation(self, hero_rect, icon_kind, t):
+        """Render a subtle, expanded, animated background version of the highlighted module's icon."""
+        w, h = hero_rect.w - 4, hero_rect.h - 4
+        if w <= 20 or h <= 20:
+            return
+        layer = pygame.Surface((w, h), pygame.SRCALPHA)
+        cx, cy = w // 2, h // 2
+
+        # Soft theme-aware accent & muted tones with low alpha so title stays dominant
+        acc = (*theme.ACCENT_GOLD, 52)
+        acc_strong = (*theme.ACCENT_GOLD_SOFT, 88)
+        muted = (*theme.BORDER_HOVER, 60)
+        err = (*theme.ERROR_FG, 65)
+
+        if icon_kind == "practice":
+            # Expanded 9x3 virtual keyboard keycap grid with gentle typing-wave ripple
+            cols, rows = 9, 3
+            kw, kh = 46, 36
+            gap = 12
+            grid_w = cols * kw + (cols - 1) * gap
+            grid_h = rows * kh + (rows - 1) * gap
+            x0 = cx - grid_w // 2
+            y0 = cy - grid_h // 2
+            for r in range(rows):
+                row_offset = r * 14 - 14
+                for c in range(cols):
+                    wave = 0.5 + 0.5 * math.sin(t * 2.8 - c * 0.65 - r * 0.9)
+                    rect = pygame.Rect(x0 + c * (kw + gap) + row_offset, y0 + r * (kh + gap), kw, kh)
+                    fill_a = int(16 + wave * 34)
+                    bdr_a = int(32 + wave * 68)
+                    fill_col = (*theme.ACCENT_GOLD, fill_a) if wave > 0.72 else (*theme.BORDER_HOVER, fill_a)
+                    bdr_col = (*theme.ACCENT_GOLD, bdr_a) if wave > 0.72 else (*theme.BORDER_HOVER, bdr_a)
+                    pygame.draw.rect(layer, fill_col, rect, border_radius=7)
+                    pygame.draw.rect(layer, bdr_col, rect, width=2 if wave > 0.85 else 1, border_radius=7)
+
+        elif icon_kind == "lessons":
+            # Expanded ascending mastery bars gently filling and stepping forward
+            bar_specs = [
+                (-66, 0.88, 0.0),
+                (-22, 0.66, 1.1),
+                (22,  0.46, 2.2),
+                (66,  0.28, 3.3),
+            ]
+            max_bw = min(560, int(w * 0.62))
+            x0 = cx - max_bw // 2
+            for dy, base_frac, phase in bar_specs:
+                prog = 0.5 + 0.5 * math.sin(t * 1.4 + phase)
+                bw = int(max_bw * (base_frac * (0.78 + 0.22 * prog)))
+                track = pygame.Rect(x0, cy + dy - 11, max_bw, 22)
+                pygame.draw.rect(layer, (*theme.BORDER_HOVER, 28), track, border_radius=11)
+                fill = pygame.Rect(x0, cy + dy - 11, max(24, bw), 22)
+                fill_c = (*theme.ACCENT_GOLD, int(30 + prog * 42))
+                pygame.draw.rect(layer, fill_c, fill, border_radius=11)
+                pygame.draw.circle(layer, (*theme.ACCENT_GOLD_SOFT, 95), (fill.right - 11, fill.centery), 5)
+
+        elif icon_kind == "test":
+            # Expanded terminal chevron '>' + sweeping typing lines + blinking cursor
+            lx = int(w * 0.20)
+            chev_shift = int(math.sin(t * 2.2) * 8)
+            pts = [
+                (lx + chev_shift, cy - 58),
+                (lx + 48 + chev_shift, cy),
+                (lx + chev_shift, cy + 58),
+            ]
+            pygame.draw.lines(layer, acc_strong, False, pts, 7)
+
+            # Echo chevron trailing behind
+            pts_echo = [(px - 28, py) for px, py in pts]
+            pygame.draw.lines(layer, (*theme.ACCENT_GOLD, 32), False, pts_echo, 4)
+
+            # Sweeping text-line bars on the right half
+            rx = int(w * 0.34)
+            bar_max = int(w * 0.46)
+            for idx, dy in enumerate((-48, -16, 16, 48)):
+                sweep = (t * 0.42 + idx * 0.23) % 1.0
+                bw = max(40, int(bar_max * (0.28 + 0.72 * math.sin(sweep * math.pi))))
+                pygame.draw.rect(layer, muted if idx != 1 else acc, (rx, cy + dy - 6, bw, 12), border_radius=6)
+
+            # Blinking tall caret
+            caret_on = (math.sin(t * 5.2) > 0)
+            if caret_on:
+                cur_x = rx + int(bar_max * (0.35 + 0.35 * math.sin(t * 0.9)))
+                pygame.draw.rect(layer, (*theme.ACCENT_GOLD_SOFT, 105), (cur_x, cy - 64, 6, 128), border_radius=3)
+
+        elif icon_kind == "stats":
+            # Expanded animated bar chart + faint trendline curve
+            num_bars = 9
+            bw = 34
+            gap = 24
+            total_bw = num_bars * bw + (num_bars - 1) * gap
+            x0 = cx - total_bw // 2
+            base_y = h - 28
+            trend_pts = []
+            for i in range(num_bars):
+                base_h = 0.26 + 0.50 * (i / (num_bars - 1))
+                osc = 0.16 * math.sin(t * 1.9 + i * 0.75)
+                bh = max(22, int((h - 64) * max(0.15, min(0.95, base_h + osc))))
+                rect = pygame.Rect(x0 + i * (bw + gap), base_y - bh, bw, bh)
+                col = acc if i >= num_bars - 3 else (*theme.BORDER_HOVER, 48)
+                pygame.draw.rect(layer, col, rect, border_radius=6)
+                pygame.draw.rect(layer, (*theme.ACCENT_GOLD, 65 if i >= num_bars - 3 else 30), rect, width=1, border_radius=6)
+                trend_pts.append((rect.centerx, rect.y - 6))
+            pygame.draw.lines(layer, acc_strong, False, trend_pts, 3)
+            for pt in trend_pts:
+                pygame.draw.circle(layer, (*theme.ACCENT_GOLD_SOFT, 100), pt, 4)
+
+        elif icon_kind == "settings":
+            # Expanded 3 horizontal slider tracks with smoothly gliding knobs
+            track_w = min(560, int(w * 0.64))
+            x0 = cx - track_w // 2
+            for dy, speed, phase, amp in (
+                (-54, 1.15, 0.0, 0.36),
+                (0,   0.85, 2.1, 0.42),
+                (54,  1.45, 4.0, 0.30),
+            ):
+                ty = cy + dy
+                pygame.draw.rect(layer, muted, (x0, ty - 5, track_w, 10), border_radius=5)
+                frac = 0.5 + amp * math.sin(t * speed + phase)
+                kx = x0 + int(track_w * frac)
+                pygame.draw.rect(layer, acc, (x0, ty - 5, max(10, kx - x0), 10), border_radius=5)
+                pygame.draw.circle(layer, (*theme.ACCENT_GOLD, 40), (kx, ty), 24)
+                pygame.draw.circle(layer, acc_strong, (kx, ty), 15, width=3)
+                pygame.draw.circle(layer, (*theme.SURFACE_CARD, 220), (kx, ty), 9)
+
+        elif icon_kind == "story":
+            # Expanded open book + drifting generative constellation nodes/sparks
+            bw = 118
+            bh = 72
+            for sign in (-1, 1):
+                pts = [
+                    (cx, cy - bh // 2 + 12),
+                    (cx + sign * bw, cy - bh // 2 - 4),
+                    (cx + sign * bw, cy + bh // 2 + 6),
+                    (cx, cy + bh // 2 + 18),
+                ]
+                pygame.draw.polygon(layer, (*theme.ACCENT_GOLD, 22), pts)
+                pygame.draw.polygon(layer, (*theme.ACCENT_GOLD, 62), pts, width=2)
+
+            # Floating branching nodes above & beside the book
+            nodes = []
+            for i in range(10):
+                ang = i * (math.pi * 2 / 10) + t * 0.25
+                rx = math.cos(ang) * (185 + 28 * math.sin(t * 1.1 + i))
+                ry = math.sin(ang) * (66 + 14 * math.cos(t * 1.3 + i))
+                nx, ny = int(cx + rx), int(cy + ry)
+                nodes.append((nx, ny))
+                pulse = 0.5 + 0.5 * math.sin(t * 2.4 + i * 0.9)
+                pygame.draw.circle(layer, (*theme.ACCENT_GOLD_SOFT, int(45 + pulse * 60)), (nx, ny), int(3 + pulse * 3))
+            for i in range(len(nodes)):
+                pygame.draw.line(layer, (*theme.BORDER_HOVER, 38), nodes[i], nodes[(i + 1) % len(nodes)], 1)
+
+        elif icon_kind == "exit":
+            # Expanded subtle breathing geometric X
+            pulse = 0.5 + 0.5 * math.sin(t * 2.6)
+            arm = int(68 + pulse * 14)
+            pygame.draw.circle(layer, (*theme.ERROR_FG, int(24 + pulse * 24)), (cx, cy), arm + 24, width=2)
+            pygame.draw.line(layer, err, (cx - arm, cy - arm), (cx + arm, cy + arm), 8)
+            pygame.draw.line(layer, err, (cx + arm, cy - arm), (cx - arm, cy + arm), 8)
+
+        self.screen.blit(layer, (hero_rect.x + 2, hero_rect.y + 2))
 
     def _draw_menu_icon(self, kind, rect, color):
         """Draw crisp minimal geometric icons inside Home Hub icon badges."""
@@ -339,18 +588,38 @@ class Renderer:
             for dy, knob_dx in ((-5, -3), (0, 3), (5, -1)):
                 pygame.draw.line(self.screen, color, (cx - 7, cy + dy), (cx + 7, cy + dy), 2)
                 pygame.draw.circle(self.screen, color, (cx + knob_dx, cy + dy), 3)
+        elif kind == "story":
+            # Minimal open book + spark star
+            pygame.draw.polygon(
+                self.screen, color,
+                [(cx, cy - 5), (cx - 8, cy - 7), (cx - 8, cy + 6), (cx, cy + 8)],
+                width=2,
+            )
+            pygame.draw.polygon(
+                self.screen, color,
+                [(cx, cy - 5), (cx + 8, cy - 7), (cx + 8, cy + 6), (cx, cy + 8)],
+                width=2,
+            )
         elif kind == "exit":
             # Minimal X mark
             pygame.draw.line(self.screen, color, (cx - 5, cy - 5), (cx + 5, cy + 5), 2)
             pygame.draw.line(self.screen, color, (cx + 5, cy - 5), (cx - 5, cy + 5), 2)
 
-    def _draw_home_footer(self, sw, sh):
+    def _draw_home_footer(self, sw, sh, exit_focused=False):
         """Render clean keycap-style navigation hints at the bottom of Home Menu."""
-        segments = [
-            ("↑/↓", "navigate"),
-            ("enter", "select"),
-            ("click", "launch"),
-        ]
+        if exit_focused:
+            segments = [
+                ("↓ / tab", "modules"),
+                ("enter", "exit"),
+                ("esc", "exit"),
+            ]
+        else:
+            segments = [
+                ("←/→/↑/↓", "navigate"),
+                ("↑ / tab", "exit btn"),
+                ("enter", "select"),
+                ("click", "launch"),
+            ]
         items = []
         total_w = 0
         gap = 22
@@ -364,7 +633,7 @@ class Renderer:
         total_w += gap * (len(segments) - 1)
 
         x = (sw - total_w) // 2
-        y = sh - 38
+        y = sh - 26
         for k_surf, d_surf, pill_w, seg_w in items:
             pill_rect = pygame.Rect(x, y - 11, pill_w, 22)
             pygame.draw.rect(self.screen, theme.SURFACE_KEYCAP, pill_rect, border_radius=5)

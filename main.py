@@ -34,8 +34,8 @@ def _activate_home_item(idx, test_engine, practice_engine, renderer, keyboard_vi
         return AppScreenState.STATS_VIEW, True
     elif idx == 4:  # Settings
         return AppScreenState.SETTINGS_VIEW, True
-    elif idx == 5:  # Exit
-        return AppScreenState.HOME_MENU, False
+    elif idx == 5:  # Story Mode (placeholder — coming soon)
+        return AppScreenState.HOME_MENU, True
     return AppScreenState.HOME_MENU, True
 
 
@@ -267,8 +267,10 @@ def main():
 
     # ── Application State ─────────────────────────────────────────────────────
     app_screen = AppScreenState.HOME_MENU
-    home_selected_idx = 0
+    home_selected_idx = 0  # -1 focuses top-left Exit button; 0..5 are 2x3 module cards
+    home_last_card_idx = 0
     HOME_ITEMS = 6
+    HOME_COLS = 3
 
     practice_hub_spec = hub_ui.build_practice_hub_spec(scores=stats_manager.load_practice_scores())
     practice_hub_selected_idx = 0
@@ -379,10 +381,18 @@ def main():
             elif event.type == pygame.MOUSEMOTION:
                 mx, my = event.pos
                 if app_screen == AppScreenState.HOME_MENU:
-                    for rect, idx in renderer.home_item_rects:
-                        if rect.collidepoint(mx, my):
-                            home_selected_idx = idx
-                            break
+                    if renderer.home_exit_rect and renderer.home_exit_rect.collidepoint(mx, my):
+                        home_selected_idx = -1
+                    else:
+                        for rect, idx in renderer.home_item_rects:
+                            if rect.collidepoint(mx, my):
+                                home_selected_idx = idx
+                                home_last_card_idx = idx
+                                break
+                elif app_screen == AppScreenState.PRACTICE_HUB:
+                    back_r = practice_hub_hitboxes.get("back_rect")
+                    if back_r and back_r.collidepoint(mx, my) and not practice_hub_mode_focus:
+                        practice_hub_selected_idx = -1
                 elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
                     if pause_open:
                         for rect, idx in falling_game.pause_item_rects:
@@ -404,49 +414,6 @@ def main():
                         for i, (rect, _) in enumerate(falling_letters_game.gameover_button_rects):
                             if rect.collidepoint(mx, my):
                                 game_gameover_selected_idx = i
-                                break
-                elif app_screen == AppScreenState.PRACTICE_FALLING_LETTERS:
-                    if pause_open:
-                        labels = falling_letters_game.pause_labels
-                        for rect, idx in falling_letters_game.pause_item_rects:
-                            if rect.collidepoint(mx, my):
-                                pause_selected_idx = idx
-                                choice = labels[idx] if 0 <= idx < len(labels) else ""
-                                if choice == "Finish & Summary":
-                                    pause_open = False
-                                    falling_letters_game.finish_now()
-                                elif choice == "Resume":
-                                    pause_open = False
-                                    falling_letters_game.resume()
-                                elif choice == "Restart":
-                                    pause_open = False
-                                    falling_letters_game.reset(keyboard_view=keyboard_view)
-                                elif choice == "Settings":
-                                    open_settings(from_pause=True)
-                                elif choice == "Practice Hub":
-                                    open_practice_hub()
-                                elif choice == "Main Menu":
-                                    pause_open = False
-                                    app_screen = AppScreenState.HOME_MENU
-                                break
-                    elif falling_letters_game.is_game_over:
-                        for rect, act in falling_letters_game.gameover_button_rects:
-                            if rect.collidepoint(mx, my):
-                                if act == "restart":
-                                    falling_letters_game.reset(keyboard_view=keyboard_view)
-                                    game_gameover_selected_idx = 0
-                                elif act == "hub":
-                                    open_practice_hub()
-                                elif act == "menu":
-                                    app_screen = AppScreenState.HOME_MENU
-                                break
-                    else:
-                        for rect, action, val in falling_letters_game.nav_hitboxes:
-                            if rect.collidepoint(mx, my):
-                                if action == "speed":
-                                    falling_letters_game.set_endless_speed(val)
-                                elif action == "finish":
-                                    falling_letters_game.finish_now()
                                 break
 
                 elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
@@ -493,21 +460,48 @@ def main():
 
                 # ── HOME MENU ─────────────────────────────────────────────────
                 if app_screen == AppScreenState.HOME_MENU:
-                    if event.key in (pygame.K_UP, pygame.K_w):
-                        home_selected_idx = (home_selected_idx - 1) % HOME_ITEMS
-                    elif event.key in (pygame.K_DOWN, pygame.K_s):
-                        home_selected_idx = (home_selected_idx + 1) % HOME_ITEMS
-                    elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
-                        if home_selected_idx == 1:
-                            open_practice_hub()
-                        elif home_selected_idx == 3:
-                            open_stats()
-                        elif home_selected_idx == 4:
-                            open_settings(from_pause=False)
-                        else:
-                            app_screen, running = _activate_home_item(
-                                home_selected_idx, test_engine, practice_engine, renderer, keyboard_view
-                            )
+                    if home_selected_idx == -1:
+                        # Top-left Exit button focused
+                        if event.key in (pygame.K_DOWN, pygame.K_s, pygame.K_RIGHT, pygame.K_d, pygame.K_TAB):
+                            home_selected_idx = home_last_card_idx % HOME_COLS
+                        elif event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_ESCAPE):
+                            running = False
+                    else:
+                        if event.key == pygame.K_ESCAPE:
+                            home_selected_idx = -1
+                        elif event.key == pygame.K_TAB:
+                            home_last_card_idx = home_selected_idx
+                            home_selected_idx = -1
+                        elif event.key in (pygame.K_LEFT, pygame.K_a):
+                            home_selected_idx = (home_selected_idx - 1) % HOME_ITEMS
+                            home_last_card_idx = home_selected_idx
+                        elif event.key in (pygame.K_RIGHT, pygame.K_d):
+                            home_selected_idx = (home_selected_idx + 1) % HOME_ITEMS
+                            home_last_card_idx = home_selected_idx
+                        elif event.key in (pygame.K_UP, pygame.K_w):
+                            if home_selected_idx < HOME_COLS:
+                                home_last_card_idx = home_selected_idx
+                                home_selected_idx = -1
+                            else:
+                                home_selected_idx -= HOME_COLS
+                                home_last_card_idx = home_selected_idx
+                        elif event.key in (pygame.K_DOWN, pygame.K_s):
+                            if home_selected_idx + HOME_COLS < HOME_ITEMS:
+                                home_selected_idx += HOME_COLS
+                            else:
+                                home_selected_idx -= HOME_COLS
+                            home_last_card_idx = home_selected_idx
+                        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                            if home_selected_idx == 1:
+                                open_practice_hub()
+                            elif home_selected_idx == 3:
+                                open_stats()
+                            elif home_selected_idx == 4:
+                                open_settings(from_pause=False)
+                            else:
+                                app_screen, running = _activate_home_item(
+                                    home_selected_idx, test_engine, practice_engine, renderer, keyboard_view
+                                )
 
                 # ── PRACTICE HUB ──────────────────────────────────────────────
                 elif app_screen == AppScreenState.PRACTICE_HUB:
@@ -516,7 +510,13 @@ def main():
                     cols = practice_hub_hitboxes.get("cols", 3)
                     sel_item = hub_items[practice_hub_selected_idx] if 0 <= practice_hub_selected_idx < n_hub else None
 
-                    if practice_hub_mode_focus and sel_item is not None:
+                    if practice_hub_selected_idx == -1:
+                        # Top-left '← Menu' button focused
+                        if event.key in (pygame.K_DOWN, pygame.K_s, pygame.K_RIGHT, pygame.K_d, pygame.K_TAB):
+                            practice_hub_selected_idx = 0
+                        elif event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_ESCAPE, pygame.K_BACKSPACE):
+                            app_screen = AppScreenState.HOME_MENU
+                    elif practice_hub_mode_focus and sel_item is not None:
                         sid = sel_item["id"]
                         if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
                             practice_hub_mode_focus = False
@@ -529,7 +529,10 @@ def main():
                             practice_hub_modes[sid] = "ranked" if curr_m == "endless" else "endless"
                         elif event.key in (pygame.K_UP, pygame.K_w) and n_hub:
                             practice_hub_mode_focus = False
-                            practice_hub_selected_idx = (practice_hub_selected_idx - cols) % n_hub
+                            if practice_hub_selected_idx < cols:
+                                practice_hub_selected_idx = -1
+                            else:
+                                practice_hub_selected_idx -= cols
                         elif event.key in (pygame.K_DOWN, pygame.K_s) and n_hub:
                             practice_hub_mode_focus = False
                             practice_hub_selected_idx = (practice_hub_selected_idx + cols) % n_hub
@@ -546,7 +549,10 @@ def main():
                         elif event.key in (pygame.K_RIGHT, pygame.K_d) and n_hub:
                             practice_hub_selected_idx = (practice_hub_selected_idx + 1) % n_hub
                         elif event.key in (pygame.K_UP, pygame.K_w) and n_hub:
-                            practice_hub_selected_idx = (practice_hub_selected_idx - cols) % n_hub
+                            if practice_hub_selected_idx < cols:
+                                practice_hub_selected_idx = -1
+                            else:
+                                practice_hub_selected_idx -= cols
                         elif event.key in (pygame.K_DOWN, pygame.K_s) and n_hub:
                             practice_hub_selected_idx = (practice_hub_selected_idx + cols) % n_hub
                         elif event.key in (pygame.K_SPACE, pygame.K_TAB) and sel_item is not None:
@@ -1008,20 +1014,24 @@ def main():
                 mx, my = event.pos
 
                 if app_screen == AppScreenState.HOME_MENU:
-                    for rect, idx in renderer.home_item_rects:
-                        if rect.collidepoint(mx, my):
-                            home_selected_idx = idx
-                            if idx == 1:
-                                open_practice_hub()
-                            elif idx == 3:
-                                open_stats()
-                            elif idx == 4:
-                                open_settings(from_pause=False)
-                            else:
-                                app_screen, running = _activate_home_item(
-                                    idx, test_engine, practice_engine, renderer, keyboard_view
-                                )
-                            break
+                    if renderer.home_exit_rect and renderer.home_exit_rect.collidepoint(mx, my):
+                        running = False
+                    else:
+                        for rect, idx in renderer.home_item_rects:
+                            if rect.collidepoint(mx, my):
+                                home_selected_idx = idx
+                                home_last_card_idx = idx
+                                if idx == 1:
+                                    open_practice_hub()
+                                elif idx == 3:
+                                    open_stats()
+                                elif idx == 4:
+                                    open_settings(from_pause=False)
+                                else:
+                                    app_screen, running = _activate_home_item(
+                                        idx, test_engine, practice_engine, renderer, keyboard_view
+                                    )
+                                break
 
                 elif app_screen == AppScreenState.PRACTICE_HUB:
                     hub_items = hub_ui.flatten_hub_items(practice_hub_spec)
