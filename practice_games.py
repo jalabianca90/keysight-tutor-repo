@@ -12,6 +12,7 @@ import random
 import time
 import pygame
 import theme
+import stats_manager
 from model import TOP_200_WORDS, WordGenerator
 
 
@@ -39,7 +40,8 @@ class ScorePopup:
 class FallingWordsGame:
     MAX_LIVES = 5
 
-    def __init__(self):
+    def __init__(self, mode="ranked"):
+        self.mode = mode
         self.active_words = []
         self.locked_word = None
         self.popups = []
@@ -54,6 +56,8 @@ class FallingWordsGame:
         self.correct_keystrokes = 0
         self.is_paused = False
         self.is_game_over = False
+        self.score_saved = False
+        self.made_top5 = False
         self.last_update = time.monotonic()
         self.spawn_timer = 0.0
         self.damage_flash_time = 0.0
@@ -63,9 +67,30 @@ class FallingWordsGame:
         self.pause_item_rects = []
         self.gameover_button_rects = []
 
-        self.reset()
+        self.reset(mode=mode)
 
-    def reset(self):
+    @property
+    def pause_labels(self):
+        if self.mode == "endless":
+            return ["Finish & Summary", "Resume", "Restart", "Settings", "Practice Hub", "Main Menu"]
+        return ["Resume", "Restart", "Settings", "Practice Hub", "Main Menu"]
+
+    def _save_score_once(self):
+        if not self.score_saved:
+            self.score_saved = True
+            self.high_score = max(self.high_score, self.score)
+            if self.score > 0:
+                self.made_top5 = stats_manager.record_practice_score("falling_words", self.mode, self.score)
+
+    def finish_now(self):
+        """End an Endless (or active) session and open the summary overlay."""
+        self.is_paused = False
+        self.is_game_over = True
+        self._save_score_once()
+
+    def reset(self, mode=None):
+        if mode is not None:
+            self.mode = mode
         self.active_words = []
         self.locked_word = None
         self.popups = []
@@ -79,6 +104,11 @@ class FallingWordsGame:
         self.correct_keystrokes = 0
         self.is_paused = False
         self.is_game_over = False
+        self.score_saved = False
+        self.made_top5 = False
+        # Load existing top score for this mode
+        saved = stats_manager.load_practice_scores().get("falling_words", {}).get(self.mode, [])
+        self.high_score = saved[0] if saved else 0
         self.last_update = time.monotonic()
         self.spawn_timer = 0.35  # Spawn first word quickly
         self.damage_flash_time = 0.0
@@ -99,9 +129,13 @@ class FallingWordsGame:
         return (self.correct_keystrokes / self.total_keystrokes) * 100.0
 
     def _spawn_interval(self):
+        if self.mode == "endless":
+            return max(1.35, 2.40 - (self.wave - 1) * 0.08)
         return max(0.95, 2.35 - (self.wave - 1) * 0.16)
 
     def _fall_speed(self):
+        if self.mode == "endless":
+            return min(0.115, 0.062 + (self.wave - 1) * 0.006)
         return min(0.22, 0.072 + (self.wave - 1) * 0.015)
 
     def _pick_word(self):
@@ -151,13 +185,16 @@ class FallingWordsGame:
             self.active_words.remove(w)
             if self.locked_word is w:
                 self.locked_word = None
+            if self.mode == "endless":
+                self.streak = 0
+                continue
             self.lives = max(0, self.lives - 1)
             self.streak = 0
             self.damage_flash_time = now
             self.shake_start_time = now
             if self.lives <= 0:
                 self.is_game_over = True
-                self.high_score = max(self.high_score, self.score)
+                self._save_score_once()
                 return
 
         # Spawn timer
@@ -263,33 +300,42 @@ class FallingWordsGame:
             screen.blit(v_s, (sx, hud_rect.y + 24))
             sx += 98
 
-        # Right: Lives (shapes + numeric count for colorblind accessibility)
-        lives_lbl = font_mgr.font_small.render(f"LIVES {self.lives}/{self.MAX_LIVES}", True, theme.TEXT_SECONDARY)
-        screen.blit(lives_lbl, lives_lbl.get_rect(midright=(hud_rect.right - 18, hud_rect.y + 15)))
-        pip_right = hud_rect.right - 18
-        for i in range(self.MAX_LIVES):
-            idx_from_left = self.MAX_LIVES - 1 - i
-            alive = idx_from_left < self.lives
-            pip_r = pygame.Rect(pip_right - 16, hud_rect.y + 29, 14, 12)
-            if alive:
-                pygame.draw.rect(screen, theme.ERROR_FG, pip_r, border_radius=3)
-            else:
-                pygame.draw.rect(screen, theme.SURFACE_KEYCAP, pip_r, border_radius=3)
-                pygame.draw.rect(screen, theme.BORDER_SUBTLE, pip_r, width=1, border_radius=3)
-            pip_right -= 18
+        # Right: Lives (Ranked) or Mode badge (Endless)
+        if self.mode == "ranked":
+            lives_lbl = font_mgr.font_small.render(f"LIVES {self.lives}/{self.MAX_LIVES}", True, theme.TEXT_SECONDARY)
+            screen.blit(lives_lbl, lives_lbl.get_rect(midright=(hud_rect.right - 18, hud_rect.y + 15)))
+            pip_right = hud_rect.right - 18
+            for i in range(self.MAX_LIVES):
+                idx_from_left = self.MAX_LIVES - 1 - i
+                alive = idx_from_left < self.lives
+                pip_r = pygame.Rect(pip_right - 16, hud_rect.y + 29, 14, 12)
+                if alive:
+                    pygame.draw.rect(screen, theme.ERROR_FG, pip_r, border_radius=3)
+                else:
+                    pygame.draw.rect(screen, theme.SURFACE_KEYCAP, pip_r, border_radius=3)
+                    pygame.draw.rect(screen, theme.BORDER_SUBTLE, pip_r, width=1, border_radius=3)
+                pip_right -= 18
+        else:
+            badge_s = font_mgr.font_small.render("ENDLESS  ·  NO LIVES LOST", True, theme.SUCCESS_FG)
+            badge_r = pygame.Rect(0, 0, badge_s.get_width() + 20, 26)
+            badge_r.midright = (hud_rect.right - 16, hud_rect.centery)
+            pygame.draw.rect(screen, theme.SURFACE_PILL, badge_r, border_radius=6)
+            pygame.draw.rect(screen, theme.SUCCESS_FG, badge_r, width=1, border_radius=6)
+            screen.blit(badge_s, badge_s.get_rect(center=badge_r.center))
 
         # Arena bounds
         arena_rect = pygame.Rect(40 + shake_x, 90, sw - 80, sh - 152)
         pygame.draw.rect(screen, theme.BG_CANVAS, arena_rect, border_radius=theme.RADIUS_LG)
         pygame.draw.rect(screen, theme.BORDER_SUBTLE, arena_rect, width=1, border_radius=theme.RADIUS_LG)
 
-        # Danger floor zone
+        # Danger floor zone (Ranked only)
         floor_y = arena_rect.bottom - 26
-        flash_u = max(0.0, 1.0 - (now - self.damage_flash_time) / 0.35) if self.damage_flash_time > 0 else 0.0
-        floor_col = theme.ERROR_FG if flash_u > 0.1 else theme.BORDER_ERROR
-        pygame.draw.line(screen, floor_col, (arena_rect.x + 16, floor_y), (arena_rect.right - 16, floor_y), 3 if flash_u > 0.1 else 2)
-        floor_lbl = font_mgr.font_small.render("DANGER LINE", True, theme.ERROR_FG if flash_u > 0.1 else theme.TEXT_DIM)
-        screen.blit(floor_lbl, floor_lbl.get_rect(midright=(arena_rect.right - 20, floor_y + 13)))
+        if self.mode == "ranked":
+            flash_u = max(0.0, 1.0 - (now - self.damage_flash_time) / 0.35) if self.damage_flash_time > 0 else 0.0
+            floor_col = theme.ERROR_FG if flash_u > 0.1 else theme.BORDER_ERROR
+            pygame.draw.line(screen, floor_col, (arena_rect.x + 16, floor_y), (arena_rect.right - 16, floor_y), 3 if flash_u > 0.1 else 2)
+            floor_lbl = font_mgr.font_small.render("DANGER LINE", True, theme.ERROR_FG if flash_u > 0.1 else theme.TEXT_DIM)
+            screen.blit(floor_lbl, floor_lbl.get_rect(midright=(arena_rect.right - 20, floor_y + 13)))
 
         # Draw falling words
         usable_top = arena_rect.y + 28
@@ -298,7 +344,7 @@ class FallingWordsGame:
 
         for w in self.active_words:
             is_locked = (w is self.locked_word)
-            is_danger = (w.y_norm >= 0.72)
+            is_danger = (self.mode == "ranked" and w.y_norm >= 0.72)
 
             cx = arena_rect.x + int(w.x_norm * arena_rect.width)
             cy = usable_top + int(w.y_norm * usable_h)
@@ -371,23 +417,27 @@ class FallingWordsGame:
 
         # Overlays
         if self.is_game_over:
+            res_title = "FALLING WORDS  —  SUMMARY" if self.mode == "endless" else "FALLING WORDS  —  GAME OVER"
+            extra = f"Best Streak: {self.best_streak}   ·   Best ({self.mode.title()}): {self.high_score}"
+            if self.made_top5:
+                extra += "   ·   ★ NEW TOP 5!"
             self.gameover_button_rects = _draw_game_results_overlay(
                 screen, font_mgr,
-                title="FALLING WORDS  —  GAME OVER",
+                title=res_title,
                 tiles=[
                     ("SCORE", str(self.score), theme.ACCENT_GOLD),
                     ("WAVE",  str(self.wave), theme.TEXT_PRIMARY),
                     ("WORDS", str(self.words_cleared), theme.TEXT_PRIMARY),
                     ("ACC",   f"{int(round(self.accuracy))}%", theme.TEXT_SECONDARY),
                 ],
-                extra_line=f"Best Streak: {self.best_streak}   ·   High Score: {self.high_score}",
+                extra_line=extra,
                 selected_idx=gameover_selected_idx,
                 mouse_pos=mouse_pos,
             )
         elif pause_open:
             self.pause_item_rects = _draw_simple_game_pause(
-                screen, font_mgr, "FALLING WORDS  —  PAUSED",
-                ["Resume", "Restart", "Settings", "Practice Hub", "Main Menu"],
+                screen, font_mgr, f"FALLING WORDS ({self.mode.upper()})  —  PAUSED",
+                self.pause_labels,
                 pause_selected_idx,
             )
 
@@ -404,7 +454,8 @@ class ComboSprintGame:
         (65, 4, "4x MAX"),
     ]
 
-    def __init__(self, duration_sec=30):
+    def __init__(self, duration_sec=30, mode="ranked"):
+        self.mode = mode
         self.duration_sec = duration_sec
         self.generator = WordGenerator()
         self.words = []
@@ -414,6 +465,8 @@ class ComboSprintGame:
         self.started = False
         self.is_paused = False
         self.is_finished = False
+        self.score_saved = False
+        self.made_top5 = False
         self.start_time = 0.0
         self.pause_start = 0.0
         self.end_time = 0.0
@@ -433,19 +486,46 @@ class ComboSprintGame:
         self.pause_item_rects = []
         self.gameover_button_rects = []
 
-        self.reset()
+        self.reset(mode=mode)
 
-    def reset(self):
+    @property
+    def pause_labels(self):
+        if self.mode == "endless":
+            return ["Finish & Summary", "Resume", "Restart", "Settings", "Practice Hub", "Main Menu"]
+        return ["Resume", "Restart", "Settings", "Practice Hub", "Main Menu"]
+
+    def _save_score_once(self):
+        if not self.score_saved:
+            self.score_saved = True
+            self.high_score = max(self.high_score, self.score)
+            if self.score > 0:
+                self.made_top5 = stats_manager.record_practice_score("combo_sprint", self.mode, self.score)
+
+    def finish_now(self):
+        """End an Endless (or active) session and open the summary overlay."""
+        self.is_paused = False
+        if self.started and not self.is_finished:
+            self.end_time = self.pause_start if self.pause_start > 0.0 else time.monotonic()
+        self.is_finished = True
+        self._save_score_once()
+
+    def reset(self, mode=None):
+        if mode is not None:
+            self.mode = mode
         self.words = self.generator.generate_block(40)
         self.current_word_idx = 0
         self.current_char_idx = 0
         self.started = False
         self.is_paused = False
         self.is_finished = False
+        self.score_saved = False
+        self.made_top5 = False
         self.start_time = 0.0
         self.pause_start = 0.0
         self.end_time = 0.0
         self.score = 0
+        saved = stats_manager.load_practice_scores().get("combo_sprint", {}).get(self.mode, [])
+        self.high_score = saved[0] if saved else 0
         self.streak = 0
         self.best_streak = 0
         self.max_multiplier = 1
@@ -485,7 +565,16 @@ class ComboSprintGame:
         return mult, label, max(0.0, min(1.0, prog))
 
     @property
+    def time_elapsed(self):
+        if not self.started:
+            return 0.0
+        now = self.end_time if self.is_finished else (self.pause_start if self.is_paused and self.pause_start > 0.0 else time.monotonic())
+        return max(0.0, now - self.start_time)
+
+    @property
     def time_remaining(self):
+        if self.mode == "endless":
+            return self.time_elapsed
         if not self.started:
             return float(self.duration_sec)
         if self.is_finished:
@@ -511,10 +600,10 @@ class ComboSprintGame:
         if self.is_paused or self.is_finished or not self.started:
             return
         now = time.monotonic()
-        if (now - self.start_time) >= self.duration_sec:
+        if self.mode == "ranked" and (now - self.start_time) >= self.duration_sec:
             self.is_finished = True
             self.end_time = self.start_time + self.duration_sec
-            self.high_score = max(self.high_score, self.score)
+            self._save_score_once()
             return
         if len(self.words) - self.current_word_idx < 15:
             self.words.extend(self.generator.generate_block(30))
@@ -586,30 +675,41 @@ class ComboSprintGame:
             if se < 0.14:
                 shake_x = int(round(math.sin(se * 95.0) * 4.5 * (1.0 - se / 0.14)))
 
-        # Top pill bar: duration switcher (30s / 60s)
-        pill_bar_w = 270
+        # Top pill bar: duration switcher (Ranked: 30s / 60s) or Endless + Finish pill
+        pill_bar_w = 290 if self.mode == "endless" else 270
         pill_bar = pygame.Rect(center_x - pill_bar_w // 2, 26, pill_bar_w, 38)
         pygame.draw.rect(screen, theme.SURFACE_PILL, pill_bar, border_radius=theme.RADIUS_MD)
         pygame.draw.rect(screen, theme.BORDER_SUBTLE, pill_bar, width=1, border_radius=theme.RADIUS_MD)
 
-        mode_lbl = font_mgr.font_nav_bold.render("combo sprint", True, theme.ACCENT_GOLD)
+        hdr_lbl = "combo sprint · endless" if self.mode == "endless" else "combo sprint"
+        mode_lbl = font_mgr.font_nav_bold.render(hdr_lbl, True, theme.ACCENT_GOLD)
         screen.blit(mode_lbl, mode_lbl.get_rect(midleft=(pill_bar.x + 14, pill_bar.centery)))
 
-        px = pill_bar.right - 14
-        for dur in (60, 30):
-            is_act = (self.duration_sec == dur)
-            txt = f"{dur}s"
-            s = (font_mgr.font_nav_bold if is_act else font_mgr.font_nav).render(
-                txt, True, theme.ACCENT_GOLD if is_act else theme.TEXT_MUTED
-            )
-            r = pygame.Rect(px - s.get_width() - 16, pill_bar.y + 6, s.get_width() + 16, 26)
-            self.nav_hitboxes.append((r, "duration", dur))
-            if is_act:
-                pygame.draw.rect(screen, theme.SURFACE_PILL_ACTIVE, r, border_radius=6)
-            elif r.collidepoint(mouse_pos):
-                pygame.draw.rect(screen, theme.SURFACE_PILL_HOVER, r, border_radius=6)
-            screen.blit(s, s.get_rect(center=r.center))
-            px = r.x - 6
+        if self.mode == "ranked":
+            px = pill_bar.right - 14
+            for dur in (60, 30):
+                is_act = (self.duration_sec == dur)
+                txt = f"{dur}s"
+                s = (font_mgr.font_nav_bold if is_act else font_mgr.font_nav).render(
+                    txt, True, theme.ACCENT_GOLD if is_act else theme.TEXT_MUTED
+                )
+                r = pygame.Rect(px - s.get_width() - 16, pill_bar.y + 6, s.get_width() + 16, 26)
+                self.nav_hitboxes.append((r, "duration", dur))
+                if is_act:
+                    pygame.draw.rect(screen, theme.SURFACE_PILL_ACTIVE, r, border_radius=6)
+                elif r.collidepoint(mouse_pos):
+                    pygame.draw.rect(screen, theme.SURFACE_PILL_HOVER, r, border_radius=6)
+                screen.blit(s, s.get_rect(center=r.center))
+                px = r.x - 6
+        else:
+            fin_s = font_mgr.font_nav_bold.render("finish", True, theme.SUCCESS_FG)
+            fin_r = pygame.Rect(pill_bar.right - fin_s.get_width() - 24, pill_bar.y + 6, fin_s.get_width() + 16, 26)
+            self.nav_hitboxes.append((fin_r, "finish", True))
+            if fin_r.collidepoint(mouse_pos):
+                pygame.draw.rect(screen, theme.SURFACE_PILL_HOVER, fin_r, border_radius=6)
+            else:
+                pygame.draw.rect(screen, theme.SURFACE_PILL_ACTIVE, fin_r, border_radius=6)
+            screen.blit(fin_s, fin_s.get_rect(center=fin_r.center))
 
         # Combo Multiplier Card (center-top)
         mult, tier_lbl, tier_prog = self.multiplier_info
@@ -699,10 +799,12 @@ class ComboSprintGame:
         up_surf = font_mgr.font_label.render(up_str, True, theme.TEXT_MUTED)
         screen.blit(up_surf, up_surf.get_rect(center=(queue_rect.centerx, queue_rect.bottom - 30)))
 
-        # Bottom live metrics row (TIME · WPM · ACC · BEST STREAK)
+        # Bottom live metrics row (TIME/ELAPSED · WPM · ACC · BEST STREAK)
         metrics_y = queue_rect.bottom + 38
+        time_lbl = "ELAPSED" if self.mode == "endless" else "TIME"
+        time_val = f"{int(self.time_elapsed)}s" if self.mode == "endless" else f"{math.ceil(self.time_remaining)}s"
         tiles = [
-            ("TIME", f"{math.ceil(self.time_remaining)}s", theme.ACCENT_GOLD),
+            (time_lbl, time_val, theme.ACCENT_GOLD),
             ("WPM",  str(int(round(self.wpm))), theme.TEXT_PRIMARY),
             ("ACC",  f"{int(round(self.accuracy))}%", theme.TEXT_PRIMARY),
             ("BEST", str(self.best_streak), theme.TEXT_SECONDARY),
@@ -725,25 +827,204 @@ class ComboSprintGame:
         screen.blit(f_surf, f_surf.get_rect(center=(center_x, sh - 28)))
 
         if self.is_finished:
+            res_title = "COMBO SPRINT  —  SUMMARY" if self.mode == "endless" else "COMBO SPRINT  —  COMPLETE"
+            extra = f"Best Streak: {self.best_streak}   ·   Words: {self.words_completed}   ·   Best ({self.mode.title()}): {self.high_score}"
+            if self.made_top5:
+                extra += "   ·   ★ NEW TOP 5!"
             self.gameover_button_rects = _draw_game_results_overlay(
                 screen, font_mgr,
-                title="COMBO SPRINT  —  COMPLETE",
+                title=res_title,
                 tiles=[
                     ("SCORE", str(self.score), theme.ACCENT_GOLD),
                     ("WPM",   str(int(round(self.wpm))), theme.TEXT_PRIMARY),
                     ("ACC",   f"{int(round(self.accuracy))}%", theme.TEXT_PRIMARY),
                     ("MAX",   f"{self.max_multiplier}x", theme.SUCCESS_FG),
                 ],
-                extra_line=f"Best Streak: {self.best_streak}   ·   Words: {self.words_completed}   ·   High Score: {self.high_score}",
+                extra_line=extra,
                 selected_idx=gameover_selected_idx,
                 mouse_pos=mouse_pos,
             )
         elif pause_open:
             self.pause_item_rects = _draw_simple_game_pause(
-                screen, font_mgr, "COMBO SPRINT  —  PAUSED",
-                ["Resume", "Restart", "Settings", "Practice Hub", "Main Menu"],
+                screen, font_mgr, f"COMBO SPRINT ({self.mode.upper()})  —  PAUSED",
+                self.pause_labels,
                 pause_selected_idx,
             )
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 3. KEY BURNER — RANKED STATE (LAYERED ON PRACTICE_MODE ENGINE & UI)
+# ═════════════════════════════════════════════════════════════════════════════
+
+class KeyBurnerRankedState:
+    """100% keystroke-driven Ranked scoring, stages, and HP tracker for Key Burner.
+
+    Runs directly inside PRACTICE_MODE (same multi-line word stream, caret, and
+    proportional 60% keyboard as Endless). Fires come strictly from the player's
+    own mistypes — no spontaneous fires, no time-based drain.
+    """
+
+    MAX_HP = 100.0
+    EXTINGUISH_HEAL = 5.0
+    HOT_KEY_THRESH = 0.35
+
+    # (min_words_completed, stage_num, max_safe_fires, chip_damage_per_keystroke)
+    STAGES = [
+        (0,  1, 3, 1.5),
+        (15, 2, 2, 2.5),
+        (30, 3, 2, 4.0),
+        (50, 4, 1, 5.0),
+    ]
+
+    # (min_streak, mult_int, label)
+    MULT_TIERS = [
+        (0,  1, "1x"),
+        (12, 2, "2x"),
+        (28, 3, "3x"),
+        (50, 4, "4x"),
+    ]
+
+    def __init__(self):
+        self.active = False
+        self.reset(active=False)
+
+    def reset(self, active=True):
+        self.active = bool(active)
+        self.hp = self.MAX_HP
+        self.score = 0
+        saved = stats_manager.load_practice_scores().get("key_burner", {}).get("ranked", [])
+        self.high_score = saved[0] if saved else 0
+        self.streak = 0
+        self.best_streak = 0
+        self.fires_extinguished = 0
+        self.words_completed = 0
+        self.last_missed_key = None
+        self.consecutive_same_key_misses = 0
+        self.event_text = ""
+        self.event_col = None
+        self.event_time = 0.0
+        self.damage_flash_time = 0.0
+        self.heal_flash_time = 0.0
+        self.score_saved = False
+        self.made_top5 = False
+
+    @property
+    def stage_info(self):
+        """Return (stage_num, fire_threshold, chip_damage) based on words completed."""
+        stage_num, thresh, chip = 1, 3, 1.5
+        for min_w, s_num, f_th, c_dmg in self.STAGES:
+            if self.words_completed >= min_w:
+                stage_num, thresh, chip = s_num, f_th, c_dmg
+        return stage_num, thresh, chip
+
+    @property
+    def multiplier_info(self):
+        mult, lbl = 1, "1x"
+        for min_s, m, l in self.MULT_TIERS:
+            if self.streak >= min_s:
+                mult, lbl = m, l
+        return mult, lbl
+
+    @staticmethod
+    def count_active_fires(session_heat):
+        """Count keys currently burning at or above the hot threshold."""
+        if not session_heat:
+            return 0
+        return sum(1 for v in session_heat.values() if v >= KeyBurnerRankedState.HOT_KEY_THRESH)
+
+    def save_score_once(self):
+        if not self.score_saved:
+            self.score_saved = True
+            self.high_score = max(self.high_score, self.score)
+            if self.score > 0:
+                self.made_top5 = stats_manager.record_practice_score("key_burner", "ranked", self.score)
+
+    def on_word_complete(self):
+        if not self.active or self.hp <= 0.0:
+            return
+        self.words_completed += 1
+        mult, _ = self.multiplier_info
+        self.score += 25 * mult
+        self.high_score = max(self.high_score, self.score)
+
+    def on_keystroke(self, expected_char, is_hit, prev_heat, new_heat, session_heat):
+        """Apply keystroke-only scoring, fire damage, chip damage, and extinguish healing.
+
+        Returns True if HP reached 0 (game over), else False.
+        """
+        if not self.active or self.hp <= 0.0:
+            return False
+
+        now = time.monotonic()
+        exp_key = expected_char.upper() if expected_char else ""
+        _, fire_thresh, chip_dmg = self.stage_info
+
+        if is_hit:
+            self.last_missed_key = None
+            self.consecutive_same_key_misses = 0
+            self.streak += 1
+            self.best_streak = max(self.best_streak, self.streak)
+            mult, _ = self.multiplier_info
+
+            if prev_heat > 0.05 and new_heat <= 0.01:
+                # Extinguished a burning key!
+                self.fires_extinguished += 1
+                bonus = 100 * mult
+                self.score += bonus
+                old_hp = self.hp
+                self.hp = min(self.MAX_HP, self.hp + self.EXTINGUISH_HEAL)
+                healed = self.hp - old_hp
+                self.heal_flash_time = now
+                if healed >= 0.5:
+                    self.event_text = f"EXTINGUISHED '{exp_key}'  +{int(round(healed))} HP  +{bonus}"
+                else:
+                    self.event_text = f"EXTINGUISHED '{exp_key}'  +{bonus}"
+                self.event_col = theme.SUCCESS_FG
+                self.event_time = now
+            elif prev_heat > 0.05:
+                self.score += 20 * mult
+            else:
+                self.score += 10 * mult
+            self.high_score = max(self.high_score, self.score)
+        else:
+            self.streak = 0
+            if exp_key and exp_key == self.last_missed_key:
+                self.consecutive_same_key_misses += 1
+            else:
+                self.last_missed_key = exp_key
+                self.consecutive_same_key_misses = 1
+
+            if self.consecutive_same_key_misses >= 2:
+                # Escalating penalty for consecutive mistypes on the same key
+                dmg = 10.0 + 5.0 * (self.consecutive_same_key_misses - 1)
+                self.event_text = f"REPEAT MISS '{exp_key}'  -{int(round(dmg))} HP"
+            elif prev_heat >= self.HOT_KEY_THRESH:
+                dmg = 10.0
+                self.event_text = f"HOT KEY BURN '{exp_key}'  -10 HP"
+            else:
+                dmg = 4.0
+                self.event_text = f"MISS '{exp_key}'  -4 HP"
+
+            self.hp = max(0.0, self.hp - dmg)
+            self.event_col = theme.ERROR_FG
+            self.event_time = now
+            self.damage_flash_time = now
+
+        # Accumulated fire chip damage on every keystroke while active fires exceed stage threshold
+        active_fires = self.count_active_fires(session_heat)
+        if self.hp > 0.0 and active_fires > fire_thresh:
+            self.hp = max(0.0, self.hp - chip_dmg)
+            self.damage_flash_time = now
+            if is_hit and (now - self.event_time) > 0.35:
+                self.event_text = f"OVERHEAT CHIP ({active_fires}/{fire_thresh} FIRES)  -{chip_dmg:g} HP"
+                self.event_col = theme.ERROR_FG
+                self.event_time = now
+
+        if self.hp <= 0.0:
+            self.hp = 0.0
+            self.save_score_once()
+            return True
+        return False
 
 
 # ═════════════════════════════════════════════════════════════════════════════

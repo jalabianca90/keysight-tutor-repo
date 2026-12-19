@@ -109,7 +109,7 @@ class Renderer:
                keyboard_view=None, mouse_pos=(0, 0), settings=None,
                settings_selected_idx=0, settings_from_pause=False,
                feedback_selected_idx=0, results_selected_idx=0,
-               stats_cache=None, stats_tab_idx=0):
+               stats_cache=None, stats_tab_idx=0, key_burner_ranked=None):
         now = time.monotonic()
         dt = max(0.001, min(0.1, now - self._last_frame_time))
         self._last_frame_time = now
@@ -170,7 +170,10 @@ class Renderer:
 
         elif app_screen in (AppScreenState.TYPING_TEST, AppScreenState.PRACTICE_MODE):
             self.screen.fill(theme.BG_TYPING)
-            self._draw_module_screen(engine, nav_options, app_screen, sw, sh, now, keyboard_view, mouse_pos, settings=settings)
+            self._draw_module_screen(
+                engine, nav_options, app_screen, sw, sh, now, keyboard_view, mouse_pos,
+                settings=settings, key_burner_ranked=key_burner_ranked,
+            )
 
             if pause_open:
                 self._draw_contextual_pause_menu(
@@ -180,7 +183,11 @@ class Renderer:
                     sw=sw, sh=sh
                 )
             elif engine and engine.state == GameState.FINISHED:
-                self._draw_results_overlay(engine, now, sw, sh, mouse_pos, selected_idx=results_selected_idx)
+                self._draw_results_overlay(
+                    engine, now, sw, sh, mouse_pos,
+                    selected_idx=results_selected_idx,
+                    key_burner_ranked=key_burner_ranked,
+                )
             else:
                 self._draw_footer_for_screen(
                     app_screen, sw, sh,
@@ -733,7 +740,9 @@ class Renderer:
     # TYPING TEST / PRACTICE MODE SHARED SCREEN
     # ─────────────────────────────────────────────────────────────────────────
 
-    def _draw_module_screen(self, engine, nav_options, app_screen, sw, sh, now, keyboard_view=None, mouse_pos=(0, 0), settings=None):
+    def _draw_module_screen(self, engine, nav_options, app_screen, sw, sh, now,
+                            keyboard_view=None, mouse_pos=(0, 0), settings=None,
+                            key_burner_ranked=None):
         """Render the shared Zen typing viewport for test and practice modes."""
         cfg = settings or {}
         pulse_target = bool(cfg.get("pulse_target", False))
@@ -900,9 +909,16 @@ class Renderer:
 
         # Live Metrics: above the word stream in Practice Mode, below in Evaluations
         if app_screen == AppScreenState.PRACTICE_MODE:
+            is_ranked_kb = bool(key_burner_ranked and key_burner_ranked.active)
+            prev_heat = keyboard_view.show_live_heatmap if keyboard_view is not None else False
+            prev_bars = keyboard_view.show_heat_bars if keyboard_view is not None else False
+            if is_ranked_kb and keyboard_view is not None:
+                keyboard_view.show_live_heatmap = True
+                keyboard_view.show_heat_bars = True
             self._draw_timer_and_labels(
                 engine, test_area_left, metrics_top,
                 max_w=test_w, keyboard_view=keyboard_view, now=now,
+                key_burner_ranked=key_burner_ranked,
             )
             if keyboard_view is not None and kb_box is not None:
                 kb_area_x, kb_area_y, kb_area_w, kb_area_h = kb_box
@@ -914,6 +930,9 @@ class Renderer:
                     miss_pulse=miss_pulse,
                     align="top",
                 )
+            if is_ranked_kb and keyboard_view is not None:
+                keyboard_view.show_live_heatmap = prev_heat
+                keyboard_view.show_heat_bars = prev_bars
         else:
             self._draw_timer_and_labels(engine, test_area_left, test_area_top + self.viewport_height + 24)
 
@@ -929,10 +948,17 @@ class Renderer:
         nums = nav_options.get('nums', False)
 
         # Group 0: Mode / Category
+        is_kb_ranked = bool(nav_options.get('is_key_burner_ranked', False))
         if app_screen == AppScreenState.PRACTICE_MODE:
-            if cat == TestCategory.ENDLESS:
+            if is_kb_ranked:
+                stg = nav_options.get('ranked_stage', 1)
                 groups.append([
-                    ("free · endless", True, None, None),
+                    ("key burner · ranked", True, None, None),
+                    (f"stage {stg}", True, None, None),
+                ])
+            elif cat == TestCategory.ENDLESS:
+                groups.append([
+                    ("key burner · endless", True, None, None),
                     ("finish", False, "finish_endless", None),
                 ])
             else:
@@ -966,7 +992,8 @@ class Renderer:
         ]
         if app_screen == AppScreenState.PRACTICE_MODE:
             mods.append(("zones", bool(nav_options.get('finger_zones', False)), "zones", None))
-            mods.append(("heat", bool(nav_options.get('live_heatmap', False)), "heat", None))
+            if not is_kb_ranked:
+                mods.append(("heat", bool(nav_options.get('live_heatmap', False)), "heat", None))
         groups.append(mods)
 
         # Measure pill bar layout
@@ -1319,8 +1346,9 @@ class Renderer:
 
     def _draw_practice_pause_menu(self, engine, nav_options, selected_idx, center_x, sw, sh):
         """Practice module contextual pause menu."""
+        is_ranked = bool(nav_options and nav_options.get('is_key_burner_ranked', False))
         is_endless = (engine is not None and engine.test_category == TestCategory.ENDLESS)
-        card_w, card_h = 520, 360
+        card_w, card_h = 520, (318 if is_ranked else 360)
         card_x = center_x - card_w // 2
         card_y = sh // 2 - card_h // 2
 
@@ -1328,7 +1356,12 @@ class Renderer:
         pygame.draw.rect(self.screen, theme.SURFACE_OVERLAY, card_rect, border_radius=theme.RADIUS_LG)
         pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, card_rect, width=1, border_radius=theme.RADIUS_LG)
 
-        title_txt = "FREE PRACTICE  —  PAUSED" if is_endless else "PRACTICE  —  PAUSED"
+        if is_ranked:
+            title_txt = "KEY BURNER (RANKED)  —  PAUSED"
+        elif is_endless:
+            title_txt = "KEY BURNER (ENDLESS)  —  PAUSED"
+        else:
+            title_txt = "PRACTICE  —  PAUSED"
         title_surf = self.font_mgr.font_label_bold.render(title_txt, True, theme.ACCENT_GOLD)
         self.screen.blit(title_surf, title_surf.get_rect(center=(center_x, card_y + 28)))
         pygame.draw.line(
@@ -1337,20 +1370,29 @@ class Renderer:
             (card_x + card_w - 24, card_y + 48), 1
         )
 
-        if is_endless:
-            first_row = ("Finish & Summary", "", [])
+        if is_ranked:
+            items = [
+                ("Resume",       "", []),
+                ("Restart",      "", []),
+                ("Settings",     "", []),
+                ("Practice Hub", "", []),
+                ("Main Menu",    "", []),
+            ]
         else:
-            wc_val = str(nav_options.get('word_count', 25)) if nav_options else "25"
-            first_row = ("Word Count", wc_val, ["10", "25", "50", "100"])
+            if is_endless:
+                first_row = ("Finish & Summary", "", [])
+            else:
+                wc_val = str(nav_options.get('word_count', 25)) if nav_options else "25"
+                first_row = ("Word Count", wc_val, ["10", "25", "50", "100"])
 
-        items = [
-            first_row,
-            ("Resume",       "", []),
-            ("Restart",      "", []),
-            ("Settings",     "", []),
-            ("Practice Hub", "", []),
-            ("Main Menu",    "", []),
-        ]
+            items = [
+                first_row,
+                ("Resume",       "", []),
+                ("Restart",      "", []),
+                ("Settings",     "", []),
+                ("Practice Hub", "", []),
+                ("Main Menu",    "", []),
+            ]
 
         self._draw_pause_rows(items, selected_idx, card_x, card_y + 60, card_w, item_h=43)
 
@@ -1621,25 +1663,101 @@ class Renderer:
             border_radius=2,
         )
 
-    def _draw_timer_and_labels(self, engine, left, top, max_w=None, keyboard_view=None, now=0.0):
-        """Draw live tabular metrics (plus Fires HUD in Endless Free Practice)."""
-        metrics = []
-        if engine.test_category == TestCategory.ENDLESS:
-            metrics.append((f"{engine.current_word_idx}", "WORDS (∞)", theme.ACCENT_GOLD))
-            el = int(engine.elapsed_seconds)
-            metrics.append((f"{el // 60}:{el % 60:02d}", "ELAPSED", theme.TEXT_SECONDARY))
-        elif engine.test_category == TestCategory.WORDS:
-            curr_w = min(engine.current_word_idx, engine.word_count_target)
-            metrics.append((f"{curr_w}/{engine.word_count_target}", "WORDS", theme.ACCENT_GOLD))
-            metrics.append((f"{engine.elapsed_seconds:.1f}s", "ELAPSED", theme.TEXT_SECONDARY))
-        else:
-            metrics.append((str(engine.time_remaining), "TIME", theme.ACCENT_GOLD))
+    def _draw_ranked_hp_and_fires_hud(self, right_edge, top, keyboard_view, ranked, now):
+        """Draw compact Health Bar + Fires Threshold chip on the right of the Practice metrics row."""
+        chip_w, chip_h = 376, 52
+        chip_rect = pygame.Rect(right_edge - chip_w, top, chip_w, chip_h)
 
-        if engine.state == GameState.RUNNING:
-            metrics.append((f"{int(round(engine.live_wpm))}", "WPM", theme.TEXT_PRIMARY))
-            metrics.append((f"{int(round(engine.live_acc))}%", "ACC", theme.TEXT_SECONDARY))
-            w_acc = int(round(getattr(engine, "live_word_acc", 100.0)))
-            metrics.append((f"{w_acc}%", "W-ACC", theme.TEXT_SECONDARY))
+        dmg_flash = max(0.0, 1.0 - (now - ranked.damage_flash_time) / 0.35) if ranked.damage_flash_time > 0 else 0.0
+        heal_flash = max(0.0, 1.0 - (now - ranked.heal_flash_time) / 0.45) if ranked.heal_flash_time > 0 else 0.0
+
+        stage_num, fire_thresh, chip_dmg = ranked.stage_info
+        active_fires = ranked.count_active_fires(keyboard_view.session_heat if keyboard_view else {})
+        over_thresh = active_fires > fire_thresh
+
+        if dmg_flash > 0.1 or over_thresh:
+            bdr_col = theme.ERROR_FG
+            bdr_w = 2
+        elif heal_flash > 0.1:
+            bdr_col = theme.SUCCESS_FG
+            bdr_w = 2
+        else:
+            bdr_col = theme.BORDER_SUBTLE
+            bdr_w = 1
+
+        pygame.draw.rect(self.screen, theme.SURFACE_CARD, chip_rect, border_radius=8)
+        pygame.draw.rect(self.screen, bdr_col, chip_rect, width=bdr_w, border_radius=8)
+
+        # Left half: Health Bar (HP 0..100)
+        hp_frac = max(0.0, min(1.0, ranked.hp / ranked.MAX_HP))
+        hp_col = theme.SUCCESS_FG if hp_frac > 0.55 else (theme.ACCENT_GOLD if hp_frac > 0.25 else theme.ERROR_FG)
+        if dmg_flash > 0.25:
+            hp_col = theme.ERROR_FG
+        elif heal_flash > 0.25:
+            hp_col = theme.SUCCESS_FG
+
+        hp_lbl = self.font_mgr.font_nav_bold.render(f"HP  {int(round(ranked.hp))}/100", True, hp_col)
+        self.screen.blit(hp_lbl, (chip_rect.x + 12, chip_rect.y + 7))
+
+        bar_w = 188
+        bar_r = pygame.Rect(chip_rect.x + 12, chip_rect.y + 30, bar_w, 12)
+        pygame.draw.rect(self.screen, theme.SURFACE_KEYCAP, bar_r, border_radius=4)
+        fill_w = int(round(bar_w * hp_frac))
+        if fill_w > 0:
+            pygame.draw.rect(self.screen, hp_col, pygame.Rect(bar_r.x, bar_r.y, fill_w, bar_r.height), border_radius=4)
+        pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, bar_r, width=1, border_radius=4)
+
+        # Divider
+        div_x = chip_rect.x + 214
+        pygame.draw.line(self.screen, theme.BORDER_SUBTLE, (div_x, chip_rect.y + 8), (div_x, chip_rect.bottom - 8), 1)
+
+        # Right half: Dynamic flame + Fires vs Stage Threshold
+        worst_heat = max(keyboard_view.session_heat.values(), default=0.0) if (keyboard_view and keyboard_view.session_heat) else 0.0
+        if active_fires > 0:
+            self._draw_flame_icon(div_x + 18, chip_rect.bottom - 12, max(0.35, worst_heat), now)
+        f_col = theme.ERROR_FG if over_thresh else (theme.ACCENT_GOLD if active_fires > 0 else theme.SUCCESS_FG)
+        f_lbl = self.font_mgr.font_nav_bold.render(f"FIRES {active_fires}/{fire_thresh}", True, f_col)
+        self.screen.blit(f_lbl, (div_x + 36, chip_rect.y + 7))
+
+        sub_txt = f"CHIP -{chip_dmg:g}/KEY!" if over_thresh else f"STAGE {stage_num} SAFE"
+        sub_col = theme.ERROR_FG if over_thresh else theme.TEXT_MUTED
+        s_surf = self.font_mgr.font_small.render(sub_txt, True, sub_col)
+        self.screen.blit(s_surf, (div_x + 36, chip_rect.y + 28))
+
+        # Brief event toast right below the chip if recent
+        if ranked.event_text and (now - ranked.event_time) < 1.35:
+            ev_s = self.font_mgr.font_small.render(ranked.event_text, True, ranked.event_col or theme.ACCENT_GOLD)
+            self.screen.blit(ev_s, ev_s.get_rect(topright=(chip_rect.right, chip_rect.bottom + 4)))
+
+    def _draw_timer_and_labels(self, engine, left, top, max_w=None, keyboard_view=None, now=0.0, key_burner_ranked=None):
+        """Draw live tabular metrics (plus Fires HUD in Endless or HP/Fires HUD in Ranked)."""
+        is_ranked = bool(key_burner_ranked and key_burner_ranked.active)
+        metrics = []
+        if is_ranked:
+            mult, mult_lbl = key_burner_ranked.multiplier_info
+            stage_num, _, _ = key_burner_ranked.stage_info
+            metrics.append((f"{key_burner_ranked.score}", "SCORE", theme.ACCENT_GOLD))
+            metrics.append((mult_lbl, "MULT", theme.ACCENT_GOLD if mult >= 2 else theme.TEXT_SECONDARY))
+            metrics.append((f"{key_burner_ranked.fires_extinguished}", "EXTING.", theme.SUCCESS_FG))
+            if engine.state == GameState.RUNNING:
+                metrics.append((f"{int(round(engine.live_wpm))}", "WPM", theme.TEXT_PRIMARY))
+        else:
+            if engine.test_category == TestCategory.ENDLESS:
+                metrics.append((f"{engine.current_word_idx}", "WORDS (∞)", theme.ACCENT_GOLD))
+                el = int(engine.elapsed_seconds)
+                metrics.append((f"{el // 60}:{el % 60:02d}", "ELAPSED", theme.TEXT_SECONDARY))
+            elif engine.test_category == TestCategory.WORDS:
+                curr_w = min(engine.current_word_idx, engine.word_count_target)
+                metrics.append((f"{curr_w}/{engine.word_count_target}", "WORDS", theme.ACCENT_GOLD))
+                metrics.append((f"{engine.elapsed_seconds:.1f}s", "ELAPSED", theme.TEXT_SECONDARY))
+            else:
+                metrics.append((str(engine.time_remaining), "TIME", theme.ACCENT_GOLD))
+
+            if engine.state == GameState.RUNNING:
+                metrics.append((f"{int(round(engine.live_wpm))}", "WPM", theme.TEXT_PRIMARY))
+                metrics.append((f"{int(round(engine.live_acc))}%", "ACC", theme.TEXT_SECONDARY))
+                w_acc = int(round(getattr(engine, "live_word_acc", 100.0)))
+                metrics.append((f"{w_acc}%", "W-ACC", theme.TEXT_SECONDARY))
 
         x = left
         for val_str, lbl_str, val_col in metrics:
@@ -1647,10 +1765,11 @@ class Renderer:
             self.screen.blit(val_surf, (x, top))
             lbl_surf = self.font_mgr.font_small.render(lbl_str, True, theme.TEXT_MUTED)
             self.screen.blit(lbl_surf, (x, top + val_surf.get_height() + 2))
-            x += max(val_surf.get_width(), lbl_surf.get_width()) + 36
+            x += max(val_surf.get_width(), lbl_surf.get_width()) + 32
 
-        # Endless Free Practice: right-aligned Fires HUD (hidden when Heat is toggled off)
-        if (
+        if is_ranked and max_w is not None:
+            self._draw_ranked_hp_and_fires_hud(left + max_w, top, keyboard_view, key_burner_ranked, now)
+        elif (
             engine.test_category == TestCategory.ENDLESS
             and max_w is not None
             and keyboard_view is not None
@@ -1672,7 +1791,7 @@ class Renderer:
     # RESULTS OVERLAY
     # ─────────────────────────────────────────────────────────────────────────
 
-    def _draw_results_overlay(self, engine, now, screen_w, screen_h, mouse_pos=(0, 0), selected_idx=0):
+    def _draw_results_overlay(self, engine, now, screen_w, screen_h, mouse_pos=(0, 0), selected_idx=0, key_burner_ranked=None):
         """Render 200ms fade-in results overlay with clickable Restart / Menu actions."""
         if self.results_start_time == 0.0:
             self.results_start_time = now
@@ -1687,8 +1806,9 @@ class Renderer:
         if alpha < 100:
             return
 
+        is_ranked = bool(key_burner_ranked and key_burner_ranked.active)
         center_x = screen_w // 2
-        card_w, card_h = 680, 446
+        card_w, card_h = 680, (466 if is_ranked else 446)
         card_x = center_x - card_w // 2
         card_y = (screen_h - card_h) // 2
 
@@ -1696,9 +1816,18 @@ class Renderer:
         pygame.draw.rect(self.screen, theme.SURFACE_CARD, card_rect, border_radius=theme.RADIUS_LG)
         pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, card_rect, width=1, border_radius=theme.RADIUS_LG)
 
-        y = card_y + 34
-        title_surf = self.font_mgr.font_heading.render("RESULTS", True, theme.ACCENT_GOLD)
+        y = card_y + 30
+        title_txt = "KEY BURNER (RANKED)  —  OVERHEATED" if is_ranked else "RESULTS"
+        title_surf = self.font_mgr.font_heading.render(title_txt, True, theme.ERROR_FG if is_ranked else theme.ACCENT_GOLD)
         self.screen.blit(title_surf, title_surf.get_rect(center=(center_x, y)))
+
+        if is_ranked:
+            stg, _, _ = key_burner_ranked.stage_info
+            sub = f"SCORE: {key_burner_ranked.score:,}   ·   FIRES OUT: {key_burner_ranked.fires_extinguished}   ·   STAGE {stg}"
+            if key_burner_ranked.made_top5:
+                sub += "   ·   ★ NEW TOP 5!"
+            sub_s = self.font_mgr.font_small.render(sub, True, theme.ACCENT_GOLD)
+            self.screen.blit(sub_s, sub_s.get_rect(center=(center_x, y + 24)))
 
         # 5 clean metric tiles
         wpm_val = f"{int(round(engine.live_wpm))}"
@@ -1718,7 +1847,7 @@ class Renderer:
         tile_gap = 12
         tiles_total_w = len(tiles) * tile_w + (len(tiles) - 1) * tile_gap
         tx = center_x - tiles_total_w // 2
-        ty = card_y + 68
+        ty = card_y + (76 if is_ranked else 68)
 
         for lbl, val, col in tiles:
             t_rect = pygame.Rect(tx, ty, tile_w, tile_h)
