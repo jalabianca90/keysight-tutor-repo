@@ -6,6 +6,7 @@ from renderer import Renderer
 from view import KeyboardView
 import settings_manager
 import stats_manager
+import theme
 
 
 def reset_renderer_anims(renderer):
@@ -89,19 +90,28 @@ def _apply_nav_click(action, value, engine, renderer, keyboard_view=None, settin
 
 def _apply_settings_action(idx, direction, settings, test_engine, practice_engine, renderer, keyboard_view):
     """Adjust a main Settings row. Returns 'feedback' to open submenu, True to go back, else False."""
-    if idx == 0:  # Visual Feedback submenu
+    if idx == 0:  # Theme
+        themes = theme.THEME_ORDER
+        curr = settings.get("theme", "monkey_dark")
+        ci = themes.index(curr) if curr in themes else 0
+        new_theme = themes[(ci + direction) % len(themes)]
+        settings["theme"] = new_theme
+        theme.apply_theme(new_theme)
+        renderer.refresh_theme()
+        settings_manager.save_settings(settings)
+    elif idx == 1:  # Visual Feedback submenu
         return "feedback"
-    elif idx == 1:  # Zen Typing
+    elif idx == 2:  # Zen Typing
         settings["zen_typing"] = not settings.get("zen_typing", False)
         if not settings["zen_typing"]:
             renderer.zen_alpha = 255.0
         settings_manager.save_settings(settings)
-    elif idx == 2:  # Finger Zones
+    elif idx == 3:  # Finger Zones
         new_val = not settings.get("finger_zones", False)
         settings["finger_zones"] = new_val
         keyboard_view.show_finger_zones = new_val
         settings_manager.save_settings(settings)
-    elif idx == 3:  # Input Mode (Stop on Error first)
+    elif idx == 4:  # Input Mode (Stop on Error first)
         modes = [InputMode.MODE_A, InputMode.MODE_B, InputMode.MODE_C]
         curr = settings.get("default_input_mode", InputMode.MODE_A)
         ci = modes.index(curr) if curr in modes else 0
@@ -110,7 +120,7 @@ def _apply_settings_action(idx, direction, settings, test_engine, practice_engin
         settings_manager.save_settings(settings)
         test_engine.input_mode = new_mode
         practice_engine.input_mode = new_mode
-    elif idx == 4:  # Punctuation
+    elif idx == 5:  # Punctuation
         new_val = not settings.get("use_punctuation", False)
         settings["use_punctuation"] = new_val
         settings_manager.save_settings(settings)
@@ -120,7 +130,7 @@ def _apply_settings_action(idx, direction, settings, test_engine, practice_engin
         practice_engine.reset()
         reset_renderer_anims(renderer)
         keyboard_view.clear_states()
-    elif idx == 5:  # Numbers
+    elif idx == 6:  # Numbers
         new_val = not settings.get("use_numbers", False)
         settings["use_numbers"] = new_val
         settings_manager.save_settings(settings)
@@ -130,7 +140,7 @@ def _apply_settings_action(idx, direction, settings, test_engine, practice_engin
         practice_engine.reset()
         reset_renderer_anims(renderer)
         keyboard_view.clear_states()
-    elif idx == 6:  # Back / Return
+    elif idx == 7:  # Back / Return
         return True
     return False
 
@@ -219,6 +229,7 @@ def main():
 
     # ── Settings ─────────────────────────────────────────────────────────────
     settings = settings_manager.load_settings()
+    theme.apply_theme(settings.get("theme", "monkey_dark"))
 
     # ── Engines ──────────────────────────────────────────────────────────────
     test_engine = TypingEngine(
@@ -255,7 +266,7 @@ def main():
     pause_selected_idx = 0
 
     settings_selected_idx = 0
-    SETTINGS_ITEMS = 7
+    SETTINGS_ITEMS = 8
     settings_return_screen = AppScreenState.HOME_MENU
     settings_from_pause = False
 
@@ -370,7 +381,7 @@ def main():
                         settings_manager.save_settings(settings)
                         close_settings()
                     elif event.key == pygame.K_RETURN:
-                        if settings_selected_idx == 0:
+                        if settings_selected_idx == 1:
                             feedback_selected_idx = 0
                             app_screen = AppScreenState.FEEDBACK_SETTINGS_VIEW
                         else:

@@ -1,4 +1,5 @@
 {
+    "theme": "nord",
     "zen_typing": false,
     "finger_zones": true,
     "live_heatmap": true,

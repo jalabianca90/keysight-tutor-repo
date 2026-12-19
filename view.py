@@ -6,20 +6,11 @@ from layout import (
     FINGER_ZONES,
     FINGER_ZONE_COLORS,
     FINGER_ZONE_LEGEND,
+    FINGER_ZONE_COLORS_LIGHT,
+    FINGER_ZONE_LEGEND_LIGHT,
     resolve_target_keys,
 )
 import theme
-
-COLORS = {
-    'bg': theme.BG_TYPING,
-    'key_default': theme.SURFACE_KEYCAP,
-    'key_target': theme.ACCENT_GOLD,
-    'key_pressed': (100, 160, 240),
-    'key_correct': theme.SUCCESS_FG,
-    'key_wrong': theme.ERROR_FG,
-    'text_white': theme.TEXT_PRIMARY,
-    'text_dark': theme.TEXT_ON_ACCENT,
-}
 
 BOLD_FONT_PATH = "JetBrainsMono-Bold.ttf"
 REGULAR_FONT_PATH = "JetBrainsMono-Regular.ttf"
@@ -141,10 +132,16 @@ class KeyboardView:
         """Return (border_width, border_color) scaling thickness and brightness with heat."""
         heat = max(0.0, min(1.0, heat))
         border_w = 1 + int(round(heat * 4))  # 1px -> 5px
-        if heat < 0.5:
-            border_col = self._lerp_color((140, 128, 102), (242, 200, 110), heat / 0.5)
+        if theme.IS_LIGHT:
+            if heat < 0.5:
+                border_col = self._lerp_color((176, 138, 60), (212, 118, 22), heat / 0.5)
+            else:
+                border_col = self._lerp_color((212, 118, 22), (204, 42, 54), (heat - 0.5) / 0.5)
         else:
-            border_col = self._lerp_color((242, 200, 110), (255, 178, 168), (heat - 0.5) / 0.5)
+            if heat < 0.5:
+                border_col = self._lerp_color((140, 128, 102), (242, 200, 110), heat / 0.5)
+            else:
+                border_col = self._lerp_color((242, 200, 110), (255, 178, 168), (heat - 0.5) / 0.5)
         return border_w, border_col
 
     def _lerp_color(self, c1, c2, t):
@@ -156,6 +153,13 @@ class KeyboardView:
         )
 
     def _heatmap_color(self, count, max_count):
+        if theme.IS_LIGHT:
+            if count <= 0 or max_count <= 0:
+                return (226, 238, 230)
+            ratio = count / float(max_count)
+            if ratio < 0.5:
+                return self._lerp_color((188, 222, 194), (246, 206, 112), ratio / 0.5)
+            return self._lerp_color((246, 206, 112), (226, 108, 116), (ratio - 0.5) / 0.5)
         if count <= 0 or max_count <= 0:
             return (40, 52, 46)
         ratio = count / float(max_count)
@@ -222,12 +226,19 @@ class KeyboardView:
             border_w = 1
             heat_val = self.session_heat.get(key_id, 0.0) if (self.show_live_heatmap and not is_heatmap and len(key_id) == 1) else 0.0
 
+            zone_palette = FINGER_ZONE_COLORS_LIGHT if theme.IS_LIGHT else FINGER_ZONE_COLORS
             if self.show_finger_zones:
                 zone = FINGER_ZONES.get(key_id, 'thumb')
-                rest_color = FINGER_ZONE_COLORS.get(zone, COLORS['key_default'])
+                rest_color = zone_palette.get(zone, theme.SURFACE_KEYCAP)
             else:
-                rest_color = COLORS['key_default']
+                rest_color = theme.SURFACE_KEYCAP
             rest_text = theme.TEXT_PRIMARY if len(label) == 1 else theme.TEXT_SECONDARY
+
+            flash_colors = {
+                'correct': theme.SUCCESS_FG,
+                'wrong': theme.ERROR_FG,
+                'pressed': theme.KEY_PRESSED,
+            }
 
             if is_heatmap:
                 if len(key_id) == 1:
@@ -243,15 +254,16 @@ class KeyboardView:
                     text_color = theme.TEXT_MUTED
             elif state in ('correct', 'wrong', 'pressed'):
                 blend = self._flash_blend(key_id, state, now_ticks)
-                base_bg = COLORS['key_target'] if is_target else rest_color
-                base_txt = COLORS['text_dark'] if is_target else rest_text
-                flash_fg = theme.TEXT_ON_ACCENT if state == 'correct' else theme.TEXT_PRIMARY
-                color = self._lerp_color(base_bg, COLORS[f'key_{state}'], blend)
+                base_bg = theme.ACCENT_GOLD if is_target else rest_color
+                base_txt = theme.TEXT_ON_ACCENT if is_target else rest_text
+                flash_fg = theme.TEXT_ON_ACCENT if (state == 'correct' or theme.IS_LIGHT) else theme.TEXT_PRIMARY
+                state_col = flash_colors[state]
+                color = self._lerp_color(base_bg, state_col, blend)
                 text_color = self._lerp_color(base_txt, flash_fg, blend)
-                border_color = self._lerp_color(theme.BORDER_SUBTLE, COLORS[f'key_{state}'], blend)
+                border_color = self._lerp_color(theme.BORDER_SUBTLE, state_col, blend)
             elif is_target:
-                color = COLORS['key_target']
-                text_color = COLORS['text_dark']
+                color = theme.ACCENT_GOLD
+                text_color = theme.TEXT_ON_ACCENT
                 border_color = theme.ACCENT_GOLD_SOFT
                 border_w = 2
             else:
@@ -296,7 +308,8 @@ class KeyboardView:
             text_surf = use_font.render(label, True, text_color)
             if is_heatmap and err_cnt > 0:
                 self.screen.blit(text_surf, text_surf.get_rect(center=(rect.centerx, rect.centery - 6)))
-                cnt_surf = self.legend_font.render(str(err_cnt), True, (245, 240, 232))
+                cnt_col = theme.TEXT_PRIMARY if theme.IS_LIGHT else (245, 240, 232)
+                cnt_surf = self.legend_font.render(str(err_cnt), True, cnt_col)
                 self.screen.blit(cnt_surf, cnt_surf.get_rect(center=(rect.centerx, rect.bottom - 10)))
             else:
                 self.screen.blit(text_surf, text_surf.get_rect(center=rect.center))
@@ -309,10 +322,12 @@ class KeyboardView:
             self._draw_finger_legend(int(origin_x + board_w / 2), int(deck_rect.bottom + 14))
 
     def _draw_live_heatmap_legend(self, center_x, center_y):
+        warm_col = (212, 118, 22) if theme.IS_LIGHT else (242, 200, 110)
+        hot_col = (204, 42, 54) if theme.IS_LIGHT else (255, 178, 168)
         samples = [
             ("Normal", 1, theme.BORDER_SUBTLE),
-            ("Warm",   3, (242, 200, 110)),
-            ("Hot",    5, (255, 178, 168)),
+            ("Warm",   3, warm_col),
+            ("Hot",    5, hot_col),
         ]
         gap = 20
         items = []
@@ -333,12 +348,20 @@ class KeyboardView:
             x += item_w + gap
 
     def _draw_heatmap_legend(self, center_x, center_y, max_err):
-        swatches = [
-            ("0 errors", (40, 52, 46)),
-            ("Low", (64, 92, 56)),
-            ("Medium", (176, 134, 34)),
-            (f"High ({max_err}x)" if max_err > 0 else "High", (206, 66, 76)),
-        ]
+        if theme.IS_LIGHT:
+            swatches = [
+                ("0 errors", (226, 238, 230)),
+                ("Low", (188, 222, 194)),
+                ("Medium", (246, 206, 112)),
+                (f"High ({max_err}x)" if max_err > 0 else "High", (226, 108, 116)),
+            ]
+        else:
+            swatches = [
+                ("0 errors", (40, 52, 46)),
+                ("Low", (64, 92, 56)),
+                ("Medium", (176, 134, 34)),
+                (f"High ({max_err}x)" if max_err > 0 else "High", (206, 66, 76)),
+            ]
         gap = 18
         items = []
         total_w = 0
@@ -361,7 +384,8 @@ class KeyboardView:
         gap = 16
         items = []
         total_w = 0
-        for name, color in FINGER_ZONE_LEGEND:
+        legend = FINGER_ZONE_LEGEND_LIGHT if theme.IS_LIGHT else FINGER_ZONE_LEGEND
+        for name, color in legend:
             t_surf = self.legend_font.render(name, True, theme.TEXT_MUTED)
             item_w = 10 + 6 + t_surf.get_width()
             items.append((name, color, t_surf, item_w))

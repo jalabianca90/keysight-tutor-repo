@@ -1,10 +1,12 @@
 import os
 import json
 from model import InputMode
+import theme
 
 SETTINGS_FILE_PATH = "settings.json"
 
 DEFAULT_SETTINGS = {
+    "theme": "monkey_dark",
     "zen_typing": False,
     "finger_zones": True,
     "live_heatmap": False,
@@ -33,6 +35,10 @@ def load_settings():
                         settings[key] = data[key]
         except Exception:
             pass
+
+    # Validate theme
+    if settings.get("theme") not in theme.THEMES:
+        settings["theme"] = "monkey_dark"
 
     # Validate input mode value
     valid_modes = (InputMode.MODE_A, InputMode.MODE_B, InputMode.MODE_C)

@@ -73,6 +73,11 @@ class Renderer:
     def trigger_error_shake(self):
         self.shake_start_time = time.monotonic()
 
+    def refresh_theme(self):
+        """Clear and rebuild cached glyph surfaces after a theme change."""
+        self.glyph_cache.clear()
+        self._pre_render_glyphs()
+
     def _pre_render_glyphs(self):
         """Pre-render character surfaces for all states so font.render is never called inside draw()."""
         char_set = [chr(i) for i in range(32, 127)]
@@ -1015,6 +1020,8 @@ class Renderer:
             InputMode.MODE_B: "standard",
             InputMode.MODE_C: "req backspace",
         }
+        theme_val = theme.THEME_LABELS.get(cfg.get("theme", "monkey_dark"), "dark")
+        theme_opts = [theme.THEME_LABELS[k] for k in theme.THEME_ORDER]
         zen_val = "on" if cfg.get("zen_typing", False) else "off"
         zones_val = "on" if cfg.get("finger_zones", False) else "off"
         mode_val = m_map.get(cfg.get("default_input_mode", InputMode.MODE_A), "stop on error")
@@ -1022,6 +1029,7 @@ class Renderer:
         num_val = "on" if cfg.get("use_numbers", False) else "off"
 
         items = [
+            ("Theme",           "Curated color palette across all screens",  theme_val,  theme_opts),
             ("Visual Feedback", "Heat borders, fades, miss pulse, shake, caret", "open  →",  []),
             ("Zen Typing",      "Fade top bar & footer while typing",        zen_val,    ["off", "on"]),
             ("Finger Zones",    "Color-coded touch-typing key guides",       zones_val,  ["off", "on"]),
@@ -1031,10 +1039,10 @@ class Renderer:
             ("Return" if from_pause else "Back to Menu", "Save & go back",   "",         []),
         ]
 
-        item_h = 56
-        row_gap = 7
-        card_h = len(items) * (item_h + row_gap) - row_gap + 26
-        card_y = max(116, (sh - card_h) // 2)
+        item_h = 52
+        row_gap = 6
+        card_h = len(items) * (item_h + row_gap) - row_gap + 24
+        card_y = max(110, (sh - card_h) // 2)
         panel_rect = pygame.Rect(card_x, card_y, card_w, card_h)
         pygame.draw.rect(self.screen, theme.SURFACE_CARD, panel_rect, border_radius=theme.RADIUS_LG)
         pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, panel_rect, width=1, border_radius=theme.RADIUS_LG)

@@ -1,6 +1,6 @@
-# KeySight Implementation Plan (`NewUIdesign`)
+# KeySight Implementation Plan
 
-Tracks active branch milestones, completed work, and upcoming feature branches.
+Tracks completed milestones, active work, and upcoming feature branches.
 For broader long-term ideas see [`backlog.md`](backlog.md); for bugs see [`bugs.md`](bugs.md).
 
 > **Design Principle — Accessibility (Colorblind-Friendly)**
@@ -11,7 +11,7 @@ For broader long-term ideas see [`backlog.md`](backlog.md); for bugs see [`bugs.
 
 ---
 
-## Completed on `NewUIdesign`
+## Completed (`NewUIdesign` — Merged to `main`)
 
 ### Cleanup & Documentation
 - [x] Remove unused legacy `controller.py` and dead stub functions in `main.py`.
@@ -37,10 +37,6 @@ For broader long-term ideas see [`backlog.md`](backlog.md); for bugs see [`bugs.
 - [x] Fix accuracy calculation always reporting `100%` in `stop on error` mode (**BUG-005**).
 - [x] Retitle shared Results modal from `TEST COMPLETED` to `RESULTS`.
 
----
-
-## Up Next on `NewUIdesign`
-
 ### Milestone 3 — Stats Dashboard, Heatmap & Results Upgrade
 - [x] **BUG-003:** Cache `stats_manager.compute_stats_summary()` on screen entry / test completion instead of reading `session_logs.json` every frame at 60 FPS.
 - [x] **BUG-004:** Increase recent sessions returned by `compute_stats_summary()` from `5` to `8–20` for display & charting.
@@ -51,16 +47,39 @@ For broader long-term ideas see [`backlog.md`](backlog.md); for bugs see [`bugs.
   - Add a **Practice Weak Keys** action button (wiring up `target_error_keys` in [`model.py`](model.py)).
   - Long-term: make results views module-specific (Evaluations vs Practice vs Lessons).
 
-### Milestone 4 — Polish & Merge Prep *(Optional)*
-- [ ] Untrack previously committed `__pycache__/*.pyc` files (`git rm -r --cached __pycache__`).
-- [ ] Curated Theme Picker in Settings (e.g., Monkey Dark, Nord, Gruvbox, Light).
-- [ ] Update [`README.md`](README.md) & [`dev_log.md`](dev_log.md) to reflect new controls, Settings, and renamed menus before merging `NewUIdesign` into `main`.
+### Milestone 4 — Polish & Merge Prep
+- [x] Untrack previously committed `__pycache__/*.pyc` files (`git rm -r --cached __pycache__`).
+- [x] Curated Theme Picker in Settings (`dark`, `nord`, `gruvbox`, `light`) with live glyph-cache refresh and light-mode keyboard/heatmap palettes.
+- [x] Update [`README.md`](README.md) & [`dev_log.md`](dev_log.md) to reflect new controls, Settings, Theme Picker, and renamed menus.
 
 ---
 
-## Future Feature Branches (After Merging `NewUIdesign`)
+## Upcoming Architecture — Module Hub Pages & Sub-Sections
 
-- **`feat/lessons-mode`:** Progressive keybr-style drills with home/top/bottom row unlocks and accuracy-gated progression.
-- **`feat/targeted-practice`:** Error-key-weighted word generation in Practice Mode using `session_logs.json` history.
+Instead of jumping straight into a single hardcoded activity when clicking a module from the Home Hub, each module gets its own **landing page / sub-hub** with selectable sections, modes, exercises, and games (following our Keyboard-First + Mouse-Friendly and Colorblind-Friendly principles):
+
+- [ ] **Shared Module Hub Framework:**
+  - Consistent header, breadcrumb/back navigation (`Esc` / top nav), and section cards/tabs.
+  - Module-specific Results screens tailored to the chosen activity.
+- [ ] **Practice Module Hub (`feat/practice-hub`):**
+  - **Free Practice:** Open typing with live virtual keyboard & finger-zone guides.
+  - **Targeted Exercises:** Weak-key drills (weighted from `session_logs.json`), bigram/trigram drills, punctuation & numbers drills, and custom word lists.
+  - **Typing Games:** Gamified mini-modes (e.g., word-drop / falling words, streak/combo challenges, speed sprints).
+- [ ] **Lessons Module Hub (`feat/lessons-mode`):**
+  - **Structured Tracks:** Home Row, Top Row, Bottom Row, Shift & Capitalization, Numbers & Symbols.
+  - **Adaptive Progression:** Keybr-style accuracy-gated unlocks with per-key mastery indicators.
+- [ ] **Evaluations Module Hub (`feat/evaluations-hub`):**
+  - **Standard Tests:** Timed (15s / 30s / 60s) and Word-Count (10 / 25 / 50 / 100) presets.
+  - **Extended Formats:** Quotes/passages, strict/sudden-death challenges, and custom test presets.
+- [ ] **Stats Module Hub (Enhancement):**
+  - Sub-views or tabs for **Overview & Trends**, **Keyboard Heatmap & Weak Keys**, and **Session History** (with filtering by module/mode).
+
+---
+
+## Future Feature Branches
+
+- **`feat/practice-hub`:** Practice landing page with Free Practice, Targeted Weak-Key Exercises, and Typing Games.
+- **`feat/lessons-mode`:** Lessons landing page with progressive keybr-style drills, row tracks, and accuracy-gated unlocks.
+- **`feat/evaluations-hub`:** Evaluations landing page with test presets, passage/quote modes, and challenge formats.
 - **`feat/ai-story-mode`:** Phase 5 AI Interactive Story Mode (dynamic passages, branching choices, virtual dice rolls modified by typing metrics).
 - **Future UI Overhauls:** As preferences evolve, swap/extend tokens in `theme.py` or branch a fresh UI pass.

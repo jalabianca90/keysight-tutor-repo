@@ -100,6 +100,28 @@ FINGER_ZONE_LEGEND = [
     ('Thumb',  FINGER_ZONE_COLORS['thumb']),
 ]
 
+# Soft pastel tints for finger-zone guides in Light theme (high contrast with dark text)
+FINGER_ZONE_COLORS_LIGHT = {
+    'l_pinky': (244, 222, 230), # soft rose
+    'l_ring':  (245, 232, 212), # soft amber
+    'l_mid':   (218, 238, 226), # soft sage
+    'l_index': (214, 232, 246), # soft sky
+    'r_index': (224, 224, 246), # soft indigo
+    'r_mid':   (218, 238, 226), # soft sage
+    'r_ring':  (245, 232, 212), # soft amber
+    'r_pinky': (244, 222, 230), # soft rose
+    'thumb':   (232, 230, 224), # neutral warm gray
+}
+
+FINGER_ZONE_LEGEND_LIGHT = [
+    ('Pinky',  FINGER_ZONE_COLORS_LIGHT['l_pinky']),
+    ('Ring',   FINGER_ZONE_COLORS_LIGHT['l_ring']),
+    ('Middle', FINGER_ZONE_COLORS_LIGHT['l_mid']),
+    ('L-Idx',  FINGER_ZONE_COLORS_LIGHT['l_index']),
+    ('R-Idx',  FINGER_ZONE_COLORS_LIGHT['r_index']),
+    ('Thumb',  FINGER_ZONE_COLORS_LIGHT['thumb']),
+]
+
 LEFT_HAND_ZONES = {'l_pinky', 'l_ring', 'l_mid', 'l_index'}
 
 
