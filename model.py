@@ -22,6 +22,7 @@ class AppScreenState:
     PRACTICE_HUB = "practice_hub"
     PRACTICE_MODE = "practice_mode"
     PRACTICE_FALLING_WORDS = "practice_falling_words"
+    PRACTICE_FALLING_LETTERS = "practice_falling_letters"
     PRACTICE_COMBO_SPRINT = "practice_combo_sprint"
     LESSONS_MODE = "lessons_mode"
     STATS_VIEW = "stats_view"

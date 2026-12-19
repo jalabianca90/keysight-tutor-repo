@@ -8,7 +8,7 @@ import settings_manager
 import stats_manager
 import theme
 import hub_ui
-from practice_games import FallingWordsGame, ComboSprintGame, KeyBurnerRankedState
+from practice_games import FallingWordsGame, FallingLettersGame, ComboSprintGame, KeyBurnerRankedState
 
 
 def reset_renderer_anims(renderer):
@@ -262,6 +262,7 @@ def main():
     # ── Practice Games ───────────────────────────────────────────────────────
     key_burner_ranked = KeyBurnerRankedState()
     falling_game = FallingWordsGame()
+    falling_letters_game = FallingLettersGame()
     combo_game = ComboSprintGame(duration_sec=30)
 
     # ── Application State ─────────────────────────────────────────────────────
@@ -336,6 +337,9 @@ def main():
         elif item_id == "falling_words":
             falling_game.reset(mode=mode)
             app_screen = AppScreenState.PRACTICE_FALLING_WORDS
+        elif item_id == "falling_letters":
+            falling_letters_game.reset(mode=mode, keyboard_view=keyboard_view)
+            app_screen = AppScreenState.PRACTICE_FALLING_LETTERS
         elif item_id == "combo_sprint":
             combo_game.reset(mode=mode)
             app_screen = AppScreenState.PRACTICE_COMBO_SPRINT
@@ -390,6 +394,61 @@ def main():
                             if rect.collidepoint(mx, my):
                                 game_gameover_selected_idx = i
                                 break
+                elif app_screen == AppScreenState.PRACTICE_FALLING_LETTERS:
+                    if pause_open:
+                        for rect, idx in falling_letters_game.pause_item_rects:
+                            if rect.collidepoint(mx, my):
+                                pause_selected_idx = idx
+                                break
+                    elif falling_letters_game.is_game_over:
+                        for i, (rect, _) in enumerate(falling_letters_game.gameover_button_rects):
+                            if rect.collidepoint(mx, my):
+                                game_gameover_selected_idx = i
+                                break
+                elif app_screen == AppScreenState.PRACTICE_FALLING_LETTERS:
+                    if pause_open:
+                        labels = falling_letters_game.pause_labels
+                        for rect, idx in falling_letters_game.pause_item_rects:
+                            if rect.collidepoint(mx, my):
+                                pause_selected_idx = idx
+                                choice = labels[idx] if 0 <= idx < len(labels) else ""
+                                if choice == "Finish & Summary":
+                                    pause_open = False
+                                    falling_letters_game.finish_now()
+                                elif choice == "Resume":
+                                    pause_open = False
+                                    falling_letters_game.resume()
+                                elif choice == "Restart":
+                                    pause_open = False
+                                    falling_letters_game.reset(keyboard_view=keyboard_view)
+                                elif choice == "Settings":
+                                    open_settings(from_pause=True)
+                                elif choice == "Practice Hub":
+                                    open_practice_hub()
+                                elif choice == "Main Menu":
+                                    pause_open = False
+                                    app_screen = AppScreenState.HOME_MENU
+                                break
+                    elif falling_letters_game.is_game_over:
+                        for rect, act in falling_letters_game.gameover_button_rects:
+                            if rect.collidepoint(mx, my):
+                                if act == "restart":
+                                    falling_letters_game.reset(keyboard_view=keyboard_view)
+                                    game_gameover_selected_idx = 0
+                                elif act == "hub":
+                                    open_practice_hub()
+                                elif act == "menu":
+                                    app_screen = AppScreenState.HOME_MENU
+                                break
+                    else:
+                        for rect, action, val in falling_letters_game.nav_hitboxes:
+                            if rect.collidepoint(mx, my):
+                                if action == "speed":
+                                    falling_letters_game.set_endless_speed(val)
+                                elif action == "finish":
+                                    falling_letters_game.finish_now()
+                                break
+
                 elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
                     if pause_open:
                         for rect, idx in combo_game.pause_item_rects:
@@ -425,7 +484,7 @@ def main():
                             break
 
             elif event.type == pygame.KEYUP:
-                if app_screen == AppScreenState.PRACTICE_MODE:
+                if app_screen in (AppScreenState.PRACTICE_MODE, AppScreenState.PRACTICE_FALLING_LETTERS):
                     keycap = _pygame_key_to_keycap(event.key)
                     if keycap:
                         keyboard_view.release_key(keycap)
@@ -819,6 +878,69 @@ def main():
                         elif event.unicode and len(event.unicode) == 1 and ord(event.unicode) >= 32:
                             falling_game.process_key(event.unicode)
 
+                # ── PRACTICE: FALLING LETTERS (3-COLUMN) ──────────────────────
+                elif app_screen == AppScreenState.PRACTICE_FALLING_LETTERS:
+                    if event.key == pygame.K_ESCAPE:
+                        if falling_letters_game.is_game_over:
+                            open_practice_hub()
+                        elif not pause_open:
+                            pause_open = True
+                            pause_selected_idx = 0
+                            falling_letters_game.pause()
+                        else:
+                            pause_open = False
+                            falling_letters_game.resume()
+                    elif pause_open:
+                        labels = falling_letters_game.pause_labels
+                        num_items = len(labels)
+                        if event.key in (pygame.K_UP, pygame.K_w):
+                            pause_selected_idx = (pause_selected_idx - 1) % num_items
+                        elif event.key in (pygame.K_DOWN, pygame.K_s):
+                            pause_selected_idx = (pause_selected_idx + 1) % num_items
+                        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                            choice = labels[pause_selected_idx] if 0 <= pause_selected_idx < num_items else ""
+                            if choice == "Finish & Summary":
+                                pause_open = False
+                                falling_letters_game.finish_now()
+                            elif choice == "Resume":
+                                pause_open = False
+                                falling_letters_game.resume()
+                            elif choice == "Restart":
+                                pause_open = False
+                                falling_letters_game.reset(keyboard_view=keyboard_view)
+                            elif choice == "Settings":
+                                open_settings(from_pause=True)
+                            elif choice == "Practice Hub":
+                                open_practice_hub()
+                            elif choice == "Main Menu":
+                                pause_open = False
+                                app_screen = AppScreenState.HOME_MENU
+                    elif falling_letters_game.is_game_over:
+                        if event.key == pygame.K_LEFT:
+                            game_gameover_selected_idx = (game_gameover_selected_idx - 1) % 3
+                        elif event.key == pygame.K_RIGHT:
+                            game_gameover_selected_idx = (game_gameover_selected_idx + 1) % 3
+                        elif event.key == pygame.K_TAB:
+                            falling_letters_game.reset(keyboard_view=keyboard_view)
+                            game_gameover_selected_idx = 0
+                        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                            if game_gameover_selected_idx == 0:
+                                falling_letters_game.reset(keyboard_view=keyboard_view)
+                                game_gameover_selected_idx = 0
+                            elif game_gameover_selected_idx == 1:
+                                open_practice_hub()
+                            elif game_gameover_selected_idx == 2:
+                                app_screen = AppScreenState.HOME_MENU
+                    else:
+                        if event.key == pygame.K_TAB:
+                            falling_letters_game.reset(keyboard_view=keyboard_view)
+                        elif event.key == pygame.K_LEFTBRACKET and falling_letters_game.mode == "endless":
+                            falling_letters_game.step_endless_speed(-1)
+                        elif event.key == pygame.K_RIGHTBRACKET and falling_letters_game.mode == "endless":
+                            falling_letters_game.step_endless_speed(1)
+                        elif event.unicode and len(event.unicode) == 1 and ord(event.unicode) >= 32:
+                            falling_letters_game.process_key(event.unicode, keyboard_view=keyboard_view)
+
                 # ── PRACTICE: COMBO STREAK SPRINT ─────────────────────────────
                 elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
                     if event.key == pygame.K_ESCAPE:
@@ -983,6 +1105,50 @@ def main():
                                     open_practice_hub()
                                 elif act == "menu":
                                     app_screen = AppScreenState.HOME_MENU
+                                break
+
+                elif app_screen == AppScreenState.PRACTICE_FALLING_LETTERS:
+                    if pause_open:
+                        labels = falling_letters_game.pause_labels
+                        for rect, idx in falling_letters_game.pause_item_rects:
+                            if rect.collidepoint(mx, my):
+                                pause_selected_idx = idx
+                                choice = labels[idx] if 0 <= idx < len(labels) else ""
+                                if choice == "Finish & Summary":
+                                    pause_open = False
+                                    falling_letters_game.finish_now()
+                                elif choice == "Resume":
+                                    pause_open = False
+                                    falling_letters_game.resume()
+                                elif choice == "Restart":
+                                    pause_open = False
+                                    falling_letters_game.reset(keyboard_view=keyboard_view)
+                                elif choice == "Settings":
+                                    open_settings(from_pause=True)
+                                elif choice == "Practice Hub":
+                                    open_practice_hub()
+                                elif choice == "Main Menu":
+                                    pause_open = False
+                                    app_screen = AppScreenState.HOME_MENU
+                                break
+                    elif falling_letters_game.is_game_over:
+                        for rect, act in falling_letters_game.gameover_button_rects:
+                            if rect.collidepoint(mx, my):
+                                if act == "restart":
+                                    falling_letters_game.reset(keyboard_view=keyboard_view)
+                                    game_gameover_selected_idx = 0
+                                elif act == "hub":
+                                    open_practice_hub()
+                                elif act == "menu":
+                                    app_screen = AppScreenState.HOME_MENU
+                                break
+                    else:
+                        for rect, action, val in falling_letters_game.nav_hitboxes:
+                            if rect.collidepoint(mx, my):
+                                if action == "speed":
+                                    falling_letters_game.set_endless_speed(val)
+                                elif action == "finish":
+                                    falling_letters_game.finish_now()
                                 break
 
                 elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
@@ -1175,6 +1341,9 @@ def main():
         if app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
             falling_game.update()
             last_seen_finished = False
+        elif app_screen == AppScreenState.PRACTICE_FALLING_LETTERS:
+            falling_letters_game.update(keyboard_view=keyboard_view)
+            last_seen_finished = False
         elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
             combo_game.update()
             last_seen_finished = False
@@ -1202,6 +1371,14 @@ def main():
         elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
             falling_game.draw(
                 screen, renderer.font_mgr,
+                pause_open=pause_open,
+                pause_selected_idx=pause_selected_idx,
+                gameover_selected_idx=game_gameover_selected_idx,
+                mouse_pos=mouse_pos,
+            )
+        elif app_screen == AppScreenState.PRACTICE_FALLING_LETTERS:
+            falling_letters_game.draw(
+                screen, renderer.font_mgr, keyboard_view,
                 pause_open=pause_open,
                 pause_selected_idx=pause_selected_idx,
                 gameover_selected_idx=game_gameover_selected_idx,

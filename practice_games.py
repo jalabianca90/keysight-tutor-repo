@@ -13,6 +13,7 @@ import time
 import pygame
 import theme
 import stats_manager
+from layout import KEYBOARD_LAYOUT, FINGER_ZONES
 from model import TOP_200_WORDS, WordGenerator
 
 
@@ -1025,6 +1026,623 @@ class KeyBurnerRankedState:
             self.save_score_once()
             return True
         return False
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 4. FALLING LETTERS (3-COLUMN SPLIT-HAND LETTER DROP)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _build_hand_column_map():
+    """Map every A-Z letter to (hand: 'left'|'right', x_norm in [0.12, 0.88]) from KEYBOARD_LAYOUT."""
+    left_centers = {}
+    right_centers = {}
+    for key_id, (row_idx, col_x, width_u, _lbl) in KEYBOARD_LAYOUT.items():
+        if len(key_id) == 1 and key_id.isalpha():
+            zone = FINGER_ZONES.get(key_id, "l_index")
+            cu = col_x + width_u * 0.5
+            if zone.startswith("l_"):
+                left_centers[key_id] = cu
+            else:
+                right_centers[key_id] = cu
+
+    l_min, l_max = min(left_centers.values()), max(left_centers.values())
+    r_min, r_max = min(right_centers.values()), max(right_centers.values())
+    mapping = {}
+    for k, cu in left_centers.items():
+        frac = (cu - l_min) / max(0.01, l_max - l_min)
+        mapping[k] = ("left", 0.12 + frac * 0.76)
+    for k, cu in right_centers.items():
+        frac = (cu - r_min) / max(0.01, r_max - r_min)
+        mapping[k] = ("right", 0.12 + frac * 0.76)
+    return mapping
+
+
+_HAND_COLUMN_MAP = _build_hand_column_map()
+
+
+class FallingLetter:
+    def __init__(self, char, word_id, char_idx, hand, x_norm, speed):
+        self.char = char
+        self.word_id = word_id
+        self.char_idx = char_idx
+        self.hand = hand          # 'left' or 'right'
+        self.x_norm = x_norm      # [0.12, 0.88] within its hand column
+        self.y_norm = 0.0         # [0.0, 1.0] vertical progress
+        self.speed = speed        # progress per second
+
+
+class FallingLettersGame:
+    """3-Column Split-Hand Falling Letters exercise.
+
+    - Left column: left-hand letters dropping in their keyboard column positions.
+    - Center column: full-word display (current + upcoming queue) + mini virtual keyboard.
+    - Right column: right-hand letters dropping in their keyboard column positions.
+    - Ranked: ramping drop speed + bottom danger line + 5 lives + Top 5 score.
+    - Endless: custom speed selector (0.5x..2.0x) + no bottom danger line.
+    """
+
+    MAX_LIVES = 5
+    ENDLESS_SPEEDS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+
+    def __init__(self, mode="ranked"):
+        self.mode = mode
+        self.endless_speed_mult = 1.0
+        self.words = []           # [{"id": int, "text": str, "states": [0=pending, 1=hit, 2=miss]}]
+        self.next_word_id = 0
+        self.display_word_idx = 0
+        self.spawn_word_idx = 0
+        self.spawn_char_idx = 0
+
+        self.active_drops = []
+        self.popups = []
+
+        self.score = 0
+        self.high_score = 0
+        self.lives = self.MAX_LIVES
+        self.level = 1
+        self.letters_cleared = 0
+        self.words_cleared = 0
+        self.streak = 0
+        self.best_streak = 0
+        self.total_keystrokes = 0
+        self.correct_keystrokes = 0
+
+        self.is_paused = False
+        self.is_game_over = False
+        self.score_saved = False
+        self.made_top5 = False
+        self.last_update = time.monotonic()
+        self.spawn_timer = 0.0
+        self.damage_flash_time = 0.0
+        self.shake_start_time = 0.0
+
+        self.nav_hitboxes = []
+        self.pause_item_rects = []
+        self.gameover_button_rects = []
+
+        self.reset(mode=mode)
+
+    @property
+    def pause_labels(self):
+        if self.mode == "endless":
+            return ["Finish & Summary", "Resume", "Restart", "Settings", "Practice Hub", "Main Menu"]
+        return ["Resume", "Restart", "Settings", "Practice Hub", "Main Menu"]
+
+    @property
+    def accuracy(self):
+        if self.total_keystrokes <= 0:
+            return 100.0
+        return (self.correct_keystrokes / self.total_keystrokes) * 100.0
+
+    def _save_score_once(self):
+        if not self.score_saved:
+            self.score_saved = True
+            self.high_score = max(self.high_score, self.score)
+            if self.score > 0:
+                self.made_top5 = stats_manager.record_practice_score("falling_letters", self.mode, self.score)
+
+    def finish_now(self):
+        self.is_paused = False
+        self.is_game_over = True
+        self._save_score_once()
+
+    def _push_words(self, count=12):
+        for _ in range(count):
+            w = random.choice(TOP_200_WORDS)
+            self.words.append({
+                "id": self.next_word_id,
+                "text": w,
+                "states": [0] * len(w),
+            })
+            self.next_word_id += 1
+
+    def reset(self, mode=None, keyboard_view=None):
+        if mode is not None:
+            self.mode = mode
+        self.words = []
+        self.next_word_id = 0
+        self.display_word_idx = 0
+        self.spawn_word_idx = 0
+        self.spawn_char_idx = 0
+        self.active_drops = []
+        self.popups = []
+
+        self.score = 0
+        saved = stats_manager.load_practice_scores().get("falling_letters", {}).get(self.mode, [])
+        self.high_score = saved[0] if saved else 0
+        self.lives = self.MAX_LIVES
+        self.level = 1
+        self.letters_cleared = 0
+        self.words_cleared = 0
+        self.streak = 0
+        self.best_streak = 0
+        self.total_keystrokes = 0
+        self.correct_keystrokes = 0
+
+        self.is_paused = False
+        self.is_game_over = False
+        self.score_saved = False
+        self.made_top5 = False
+        self.last_update = time.monotonic()
+        self.spawn_timer = 0.25
+        self.damage_flash_time = 0.0
+        self.shake_start_time = 0.0
+
+        self._push_words(16)
+        self._spawn_next_letter()
+        if keyboard_view is not None:
+            keyboard_view.clear_states()
+            self.sync_keyboard(keyboard_view)
+
+    def set_endless_speed(self, mult):
+        if mult in self.ENDLESS_SPEEDS:
+            self.endless_speed_mult = mult
+            # Update currently falling letters immediately so speed change feels instant
+            spd = self._fall_speed()
+            for d in self.active_drops:
+                d.speed = spd
+
+    def step_endless_speed(self, delta):
+        if self.mode != "endless":
+            return
+        idx = self.ENDLESS_SPEEDS.index(self.endless_speed_mult) if self.endless_speed_mult in self.ENDLESS_SPEEDS else 2
+        new_idx = max(0, min(len(self.ENDLESS_SPEEDS) - 1, idx + delta))
+        self.set_endless_speed(self.ENDLESS_SPEEDS[new_idx])
+
+    def pause(self):
+        self.is_paused = True
+
+    def resume(self):
+        self.is_paused = False
+        self.last_update = time.monotonic()
+
+    def _fall_speed(self):
+        if self.mode == "endless":
+            return 0.145 * self.endless_speed_mult
+        return min(0.34, 0.125 + (self.level - 1) * 0.022)
+
+    def _spawn_interval(self):
+        if self.mode == "endless":
+            return max(0.28, 0.85 / self.endless_speed_mult)
+        return max(0.32, 0.92 - (self.level - 1) * 0.065)
+
+    def _spawn_next_letter(self):
+        if len(self.active_drops) >= 12:
+            return
+        if self.spawn_word_idx >= len(self.words) - 6:
+            self._push_words(10)
+
+        w_obj = self.words[self.spawn_word_idx]
+        ch = w_obj["text"][self.spawn_char_idx]
+        hand, x_norm = _HAND_COLUMN_MAP.get(ch.upper(), ("left", 0.5))
+        self.active_drops.append(
+            FallingLetter(ch, w_obj["id"], self.spawn_char_idx, hand, x_norm, self._fall_speed())
+        )
+
+        self.spawn_char_idx += 1
+        if self.spawn_char_idx >= len(w_obj["text"]):
+            self.spawn_word_idx += 1
+            self.spawn_char_idx = 0
+
+    def _resolve_word_char(self, word_id, char_idx, state_val):
+        """Mark a letter in the middle-column word display as hit (1) or missed (2) and advance word when done."""
+        for i in range(self.display_word_idx, min(len(self.words), self.display_word_idx + 8)):
+            w_obj = self.words[i]
+            if w_obj["id"] == word_id:
+                if 0 <= char_idx < len(w_obj["states"]):
+                    w_obj["states"][char_idx] = state_val
+                break
+        while self.display_word_idx < len(self.words):
+            st = self.words[self.display_word_idx]["states"]
+            if all(s != 0 for s in st):
+                if all(s == 1 for s in st):
+                    self.words_cleared += 1
+                self.display_word_idx += 1
+            else:
+                break
+
+    def sync_keyboard(self, keyboard_view):
+        if self.is_game_over or not self.active_drops:
+            keyboard_view.set_target_key(None)
+        else:
+            keyboard_view.set_target_key(self.active_drops[0].char)
+
+    def update(self, keyboard_view=None):
+        now = time.monotonic()
+        dt = min(0.08, max(0.0, now - self.last_update))
+        self.last_update = now
+
+        if self.is_paused or self.is_game_over:
+            if keyboard_view is not None:
+                self.sync_keyboard(keyboard_view)
+            return
+
+        self.popups = [p for p in self.popups if (now - p.created_at) < 0.65]
+
+        reached_bottom = []
+        for d in self.active_drops:
+            d.y_norm += d.speed * dt
+            if d.y_norm >= 1.0:
+                reached_bottom.append(d)
+
+        for d in reached_bottom:
+            self.active_drops.remove(d)
+            self._resolve_word_char(d.word_id, d.char_idx, 2)
+            self.streak = 0
+            if self.mode == "ranked":
+                self.lives = max(0, self.lives - 1)
+                self.damage_flash_time = now
+                self.shake_start_time = now
+                if self.lives <= 0:
+                    self.is_game_over = True
+                    self._save_score_once()
+                    if keyboard_view is not None:
+                        self.sync_keyboard(keyboard_view)
+                    return
+
+        self.spawn_timer -= dt
+        if self.spawn_timer <= 0.0 or not self.active_drops:
+            self._spawn_next_letter()
+            self.spawn_timer = self._spawn_interval()
+
+        if keyboard_view is not None:
+            self.sync_keyboard(keyboard_view)
+
+    def process_key(self, char_str, keyboard_view=None):
+        if self.is_paused or self.is_game_over:
+            return
+        if len(char_str) != 1 or ord(char_str) < 32:
+            return
+
+        now = time.monotonic()
+        self.total_keystrokes += 1
+        ch = char_str.lower()
+
+        if not self.active_drops:
+            return
+
+        target = self.active_drops[0]
+        if ch == target.char.lower():
+            self.correct_keystrokes += 1
+            self.letters_cleared += 1
+            self.streak += 1
+            self.best_streak = max(self.best_streak, self.streak)
+            self.level = 1 + (self.letters_cleared // 20)
+
+            pts = 10 * self.level + min(40, self.streak)
+            self.score += pts
+            self.high_score = max(self.high_score, self.score)
+            self.popups.append(ScorePopup(f"+{pts}", target.x_norm, target.y_norm, now))
+            self.popups[-1].hand = target.hand
+
+            self.active_drops.pop(0)
+            self._resolve_word_char(target.word_id, target.char_idx, 1)
+            if not self.active_drops:
+                self._spawn_next_letter()
+                self.spawn_timer = self._spawn_interval()
+
+            if keyboard_view is not None:
+                keyboard_view.set_key_state(char_str, "correct")
+                self.sync_keyboard(keyboard_view)
+        else:
+            self.streak = 0
+            self.shake_start_time = now
+            if keyboard_view is not None:
+                keyboard_view.set_key_state(char_str, "wrong")
+
+    def draw(self, screen, font_mgr, keyboard_view, pause_open=False,
+             pause_selected_idx=0, gameover_selected_idx=0, mouse_pos=(0, 0)):
+        sw, sh = screen.get_size()
+        now = time.monotonic()
+        self.nav_hitboxes = []
+        self.pause_item_rects = []
+        self.gameover_button_rects = []
+
+        screen.fill(theme.BG_TYPING)
+
+        shake_x = 0
+        if self.shake_start_time > 0.0:
+            se = now - self.shake_start_time
+            if se < 0.14:
+                shake_x = int(round(math.sin(se * 95.0) * 4.5 * (1.0 - se / 0.14)))
+
+        # ── Top HUD Bar ──────────────────────────────────────────────────────
+        hud_rect = pygame.Rect(32, 18, sw - 64, 52)
+        pygame.draw.rect(screen, theme.SURFACE_CARD, hud_rect, border_radius=theme.RADIUS_MD)
+        pygame.draw.rect(screen, theme.BORDER_SUBTLE, hud_rect, width=1, border_radius=theme.RADIUS_MD)
+
+        title_s = font_mgr.font_label_bold.render("FALLING LETTERS", True, theme.ACCENT_GOLD)
+        screen.blit(title_s, title_s.get_rect(midleft=(hud_rect.x + 16, hud_rect.centery)))
+
+        # Center stats
+        if self.mode == "ranked":
+            stats_items = [
+                ("SCORE", str(self.score), theme.ACCENT_GOLD),
+                ("LEVEL", str(self.level), theme.TEXT_PRIMARY),
+                ("STREAK", str(self.streak), theme.TEXT_PRIMARY),
+                ("ACC", f"{int(round(self.accuracy))}%", theme.TEXT_SECONDARY),
+            ]
+            sx = hud_rect.centerx - 185
+            for lbl, val, col in stats_items:
+                l_s = font_mgr.font_small.render(lbl, True, theme.TEXT_MUTED)
+                v_s = font_mgr.font_nav_bold.render(val, True, col)
+                screen.blit(l_s, (sx, hud_rect.y + 8))
+                screen.blit(v_s, (sx, hud_rect.y + 24))
+                sx += 94
+
+            # Right: Lives
+            lives_lbl = font_mgr.font_small.render(f"LIVES {self.lives}/{self.MAX_LIVES}", True, theme.TEXT_SECONDARY)
+            screen.blit(lives_lbl, lives_lbl.get_rect(midright=(hud_rect.right - 16, hud_rect.y + 15)))
+            pip_right = hud_rect.right - 16
+            for i in range(self.MAX_LIVES):
+                idx_from_left = self.MAX_LIVES - 1 - i
+                alive = idx_from_left < self.lives
+                pip_r = pygame.Rect(pip_right - 16, hud_rect.y + 29, 14, 12)
+                if alive:
+                    pygame.draw.rect(screen, theme.ERROR_FG, pip_r, border_radius=3)
+                else:
+                    pygame.draw.rect(screen, theme.SURFACE_KEYCAP, pip_r, border_radius=3)
+                    pygame.draw.rect(screen, theme.BORDER_SUBTLE, pip_r, width=1, border_radius=3)
+                pip_right -= 18
+        else:
+            # Endless: Score + Acc + Custom Speed pills + Finish pill
+            stats_items = [
+                ("SCORE", str(self.score), theme.ACCENT_GOLD),
+                ("ACC", f"{int(round(self.accuracy))}%", theme.TEXT_SECONDARY),
+            ]
+            sx = hud_rect.x + 195
+            for lbl, val, col in stats_items:
+                l_s = font_mgr.font_small.render(lbl, True, theme.TEXT_MUTED)
+                v_s = font_mgr.font_nav_bold.render(val, True, col)
+                screen.blit(l_s, (sx, hud_rect.y + 8))
+                screen.blit(v_s, (sx, hud_rect.y + 24))
+                sx += 82
+
+            # Finish pill on far right
+            fin_s = font_mgr.font_nav_bold.render("finish", True, theme.SUCCESS_FG)
+            fin_r = pygame.Rect(hud_rect.right - fin_s.get_width() - 30, hud_rect.centery - 13, fin_s.get_width() + 18, 26)
+            self.nav_hitboxes.append((fin_r, "finish", True))
+            pygame.draw.rect(
+                screen,
+                theme.SURFACE_PILL_HOVER if fin_r.collidepoint(mouse_pos) else theme.SURFACE_PILL_ACTIVE,
+                fin_r, border_radius=6,
+            )
+            screen.blit(fin_s, fin_s.get_rect(center=fin_r.center))
+
+            # Custom speed pills right next to finish
+            px = fin_r.x - 12
+            for spd in reversed(self.ENDLESS_SPEEDS):
+                is_act = (self.endless_speed_mult == spd)
+                txt = f"{spd:g}x"
+                s = (font_mgr.font_small if not is_act else font_mgr.font_nav_bold).render(
+                    txt, True, theme.ACCENT_GOLD if is_act else theme.TEXT_MUTED
+                )
+                r = pygame.Rect(px - s.get_width() - 12, hud_rect.centery - 13, s.get_width() + 12, 26)
+                self.nav_hitboxes.append((r, "speed", spd))
+                if is_act:
+                    pygame.draw.rect(screen, theme.SURFACE_PILL_ACTIVE, r, border_radius=6)
+                    pygame.draw.rect(screen, theme.BORDER_ACCENT, r, width=1, border_radius=6)
+                elif r.collidepoint(mouse_pos):
+                    pygame.draw.rect(screen, theme.SURFACE_PILL_HOVER, r, border_radius=6)
+                screen.blit(s, s.get_rect(center=r.center))
+                px = r.x - 4
+            sp_lbl = font_mgr.font_small.render("SPEED", True, theme.TEXT_MUTED)
+            screen.blit(sp_lbl, sp_lbl.get_rect(midright=(px - 6, hud_rect.centery)))
+
+        # ── 3-Column Arena: Left Hand | Center Word + Mini KB | Right Hand ──
+        arena_top = 84
+        arena_h = max(360, sh - arena_top - 42)
+        total_w = sw - 64
+        col_gap = 14
+        mid_w = min(460, max(320, int(total_w * 0.36)))
+        side_w = (total_w - mid_w - col_gap * 2) // 2
+
+        left_rect = pygame.Rect(32 + shake_x, arena_top, side_w, arena_h)
+        mid_rect = pygame.Rect(left_rect.right + col_gap, arena_top, mid_w, arena_h)
+        right_rect = pygame.Rect(mid_rect.right + col_gap, arena_top, total_w - side_w - mid_w - col_gap * 2, arena_h)
+
+        # Draw Left & Right Falling Columns
+        flash_u = max(0.0, 1.0 - (now - self.damage_flash_time) / 0.35) if self.damage_flash_time > 0 else 0.0
+        floor_y = left_rect.bottom - 26
+        usable_top = left_rect.y + 34
+        usable_h = max(120, (floor_y - 24) - usable_top)
+
+        for hand_name, col_rect, hdr_txt, guides in (
+            ("left", left_rect, "LEFT HAND", ["Q A Z", "W S X", "E D C", "R F V", "T G B"]),
+            ("right", right_rect, "RIGHT HAND", ["Y H N", "U J M", "I K", "O L", "P"]),
+        ):
+            pygame.draw.rect(screen, theme.BG_CANVAS, col_rect, border_radius=theme.RADIUS_LG)
+            pygame.draw.rect(screen, theme.BORDER_SUBTLE, col_rect, width=1, border_radius=theme.RADIUS_LG)
+
+            # Column header + subtle vertical lane guides
+            h_s = font_mgr.font_small.render(hdr_txt, True, theme.TEXT_MUTED)
+            screen.blit(h_s, h_s.get_rect(center=(col_rect.centerx, col_rect.y + 15)))
+            n_g = len(guides)
+            for gi, glbl in enumerate(guides):
+                gx = col_rect.x + int(col_rect.w * (0.12 + (gi / max(1, n_g - 1)) * 0.76))
+                pygame.draw.line(screen, theme.SURFACE_CARD, (gx, col_rect.y + 28), (gx, floor_y - 4), 1)
+
+            if self.mode == "ranked":
+                f_col = theme.ERROR_FG if flash_u > 0.1 else theme.BORDER_ERROR
+                pygame.draw.line(screen, f_col, (col_rect.x + 12, floor_y), (col_rect.right - 12, floor_y), 3 if flash_u > 0.1 else 2)
+                fl_s = font_mgr.font_small.render("DANGER LINE", True, theme.ERROR_FG if flash_u > 0.1 else theme.TEXT_DIM)
+                screen.blit(fl_s, fl_s.get_rect(center=(col_rect.centerx, floor_y + 13)))
+
+        # Draw Falling Letters (FIFO order; index 0 is active target!)
+        tile_sz = 44
+        for idx, d in enumerate(self.active_drops):
+            col_rect = left_rect if d.hand == "left" else right_rect
+            is_next = (idx == 0)
+            is_danger = (self.mode == "ranked" and d.y_norm >= 0.72)
+
+            cx = col_rect.x + int(d.x_norm * col_rect.w)
+            cy = usable_top + int(d.y_norm * usable_h)
+            cx = max(col_rect.x + tile_sz // 2 + 8, min(col_rect.right - tile_sz // 2 - 8, cx))
+            tile = pygame.Rect(cx - tile_sz // 2, cy - tile_sz // 2, tile_sz, tile_sz)
+
+            bg_c = theme.SURFACE_PILL_ACTIVE if is_next else theme.SURFACE_CARD
+            bdr_c = theme.ACCENT_GOLD if is_next else (theme.ERROR_FG if is_danger else theme.BORDER_SUBTLE)
+            bdr_w = 2 if (is_next or is_danger) else 1
+
+            pygame.draw.rect(screen, bg_c, tile, border_radius=8)
+            pygame.draw.rect(screen, bdr_c, tile, width=bdr_w, border_radius=8)
+
+            # Active target caret indicator on top of next letter (non-color cue)
+            if is_next:
+                pygame.draw.polygon(
+                    screen, theme.ACCENT_GOLD,
+                    [(tile.centerx - 5, tile.y - 7), (tile.centerx + 5, tile.y - 7), (tile.centerx, tile.y - 1)],
+                )
+
+            ch_s = font_mgr.font_heading.render(
+                d.char.upper(), True, theme.ACCENT_GOLD_SOFT if is_next else theme.TEXT_PRIMARY
+            )
+            screen.blit(ch_s, ch_s.get_rect(center=tile.center))
+
+        # Floating popups in their hand column
+        for p in self.popups:
+            age = (now - p.created_at) / 0.65
+            col_rect = left_rect if getattr(p, "hand", "left") == "left" else right_rect
+            px = col_rect.x + int(p.x_norm * col_rect.w)
+            py = usable_top + int(p.y_norm * usable_h) - int(age * 24)
+            ps = font_mgr.font_nav_bold.render(p.text, True, theme.SUCCESS_FG)
+            ps.set_alpha(max(0, int(255 * (1.0 - age))))
+            screen.blit(ps, ps.get_rect(center=(px, py)))
+
+        # ── Center Column: Full Words Display + Mini Visual Keyboard ─────────
+        pygame.draw.rect(screen, theme.SURFACE_CARD, mid_rect, border_radius=theme.RADIUS_LG)
+        pygame.draw.rect(screen, theme.BORDER_SUBTLE, mid_rect, width=1, border_radius=theme.RADIUS_LG)
+
+        # Compute divider above Mini Keyboard first so we can vertically center the words block
+        kb_top = mid_rect.bottom - 205
+        words_area_bottom = kb_top - 8
+        upcoming_count = sum(1 for i in range(1, 5) if self.display_word_idx + i < len(self.words))
+        # Block layout: word_hdr(18) + gap(10) + curr_word(46) + gap(20) + up_hdr(18) + gap(10) + upcoming_rows
+        words_block_h = 18 + 10 + 46 + 20 + 18 + 10 + upcoming_count * 26
+        words_top_y = max(mid_rect.y + 12, mid_rect.y + (words_area_bottom - mid_rect.y - words_block_h) // 2)
+
+        # Top section: Active Word + Upcoming Queue (vertically centered)
+        word_hdr = font_mgr.font_small.render("CURRENT WORD", True, theme.TEXT_MUTED)
+        screen.blit(word_hdr, word_hdr.get_rect(center=(mid_rect.centerx, words_top_y + 9)))
+
+        next_drop = self.active_drops[0] if self.active_drops else None
+        wy = words_top_y + 28
+        if self.display_word_idx < len(self.words):
+            curr_w = self.words[self.display_word_idx]
+            w_font = font_mgr.font_timer
+            total_tw = w_font.size(curr_w["text"])[0]
+            wx = mid_rect.centerx - total_tw // 2
+            for ci, ch in enumerate(curr_w["text"]):
+                st = curr_w["states"][ci]
+                is_active_ch = (
+                    next_drop is not None
+                    and next_drop.word_id == curr_w["id"]
+                    and next_drop.char_idx == ci
+                )
+                if st == 1:
+                    col = theme.SUCCESS_FG
+                elif st == 2:
+                    col = theme.ERROR_FG
+                elif is_active_ch:
+                    col = theme.ACCENT_GOLD
+                else:
+                    col = theme.TEXT_PRIMARY
+                cs = w_font.render(ch, True, col)
+                screen.blit(cs, (wx, wy))
+                if is_active_ch:
+                    pygame.draw.line(
+                        screen, theme.ACCENT_GOLD,
+                        (wx, wy + cs.get_height() + 2), (wx + cs.get_width(), wy + cs.get_height() + 2), 3,
+                    )
+                wx += cs.get_width()
+
+        # Upcoming words list
+        up_hdr_y = wy + 46 + 20 + 9
+        up_hdr = font_mgr.font_small.render("UPCOMING", True, theme.TEXT_MUTED)
+        screen.blit(up_hdr, up_hdr.get_rect(center=(mid_rect.centerx, up_hdr_y)))
+        uy = up_hdr_y + 9 + 10 + 13
+        for i in range(1, 5):
+            if self.display_word_idx + i < len(self.words):
+                uw = self.words[self.display_word_idx + i]["text"]
+                col = theme.TEXT_SECONDARY if i == 1 else theme.TEXT_MUTED
+                us = (font_mgr.font_label_bold if i == 1 else font_mgr.font_label).render(uw, True, col)
+                screen.blit(us, us.get_rect(center=(mid_rect.centerx, uy)))
+                uy += 26
+
+        # Divider above Mini Keyboard
+        pygame.draw.line(screen, theme.BORDER_SUBTLE, (mid_rect.x + 16, kb_top - 8), (mid_rect.right - 16, kb_top - 8), 1)
+
+        # Mini Visual Keyboard inside bottom of middle column
+        if keyboard_view is not None:
+            prev_heat = keyboard_view.show_live_heatmap
+            prev_bars = keyboard_view.show_heat_bars
+            keyboard_view.show_live_heatmap = False
+            keyboard_view.show_heat_bars = False
+            keyboard_view.screen = screen
+            kb_h = max(120, mid_rect.bottom - kb_top - 10)
+            keyboard_view.draw(
+                area_x=mid_rect.x + 10,
+                area_y=kb_top,
+                area_w=mid_rect.w - 20,
+                area_h=kb_h,
+                align="center",
+            )
+            keyboard_view.show_live_heatmap = prev_heat
+            keyboard_view.show_heat_bars = prev_bars
+
+        footer = (
+            "type falling letters in order   ·   [ / ] speed   ·   tab restart   ·   esc pause"
+            if self.mode == "endless"
+            else "type falling letters in order before the danger line   ·   tab restart   ·   esc pause"
+        )
+        f_surf = font_mgr.font_small.render(footer, True, theme.TEXT_MUTED)
+        screen.blit(f_surf, f_surf.get_rect(center=(sw // 2, sh - 20)))
+
+        # ── Overlays ─────────────────────────────────────────────────────────
+        if self.is_game_over:
+            res_title = "FALLING LETTERS  —  SUMMARY" if self.mode == "endless" else "FALLING LETTERS  —  GAME OVER"
+            extra = f"Best Streak: {self.best_streak}   ·   Best ({self.mode.title()}): {self.high_score}"
+            if self.made_top5:
+                extra += "   ·   ★ NEW TOP 5!"
+            self.gameover_button_rects = _draw_game_results_overlay(
+                screen, font_mgr,
+                title=res_title,
+                tiles=[
+                    ("SCORE", str(self.score), theme.ACCENT_GOLD),
+                    ("LEVEL", str(self.level), theme.TEXT_PRIMARY),
+                    ("LETTERS", str(self.letters_cleared), theme.TEXT_PRIMARY),
+                    ("ACC", f"{int(round(self.accuracy))}%", theme.TEXT_SECONDARY),
+                ],
+                extra_line=extra,
+                selected_idx=gameover_selected_idx,
+                mouse_pos=mouse_pos,
+            )
+        elif pause_open:
+            self.pause_item_rects = _draw_simple_game_pause(
+                screen, font_mgr, f"FALLING LETTERS ({self.mode.upper()})  —  PAUSED",
+                self.pause_labels,
+                pause_selected_idx,
+            )
 
 
 # ═════════════════════════════════════════════════════════════════════════════
