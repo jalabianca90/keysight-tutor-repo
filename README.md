@@ -1,19 +1,29 @@
 # KeySight: Visual Typing Tutor
 
-KeySight is an interactive Python/Pygame typing tutor with a modern Home Menu hub, proportional 60% virtual keyboard visualizer, multiple evaluation modes, a dedicated Settings & Visual Feedback system, curated themes, and a Stats Dashboard with trend charts and error heatmaps.
+KeySight is an interactive Python/Pygame typing tutor featuring a modern Home Menu hub with animated module previews, a dual-mode Practice Hub (Key Burner, Falling Words, Falling Letters, Combo Sprint) with Top 5 high scores, a proportional 60% virtual keyboard visualizer, timed/word-count Evaluations, a Settings & Visual Feedback system with curated themes, and a Stats Dashboard with trend charts and error heatmaps.
 
 ---
 
 ## Features
 
-### 🏠 Home Menu Hub
-The application launches directly to a keyboard-first, mouse-friendly hub:
+### 🏠 Main Menu Hub
+Keyboard-first, mouse-friendly hub with a compact **`KEYSIGHT`** header, a **top-left `Exit` button**, a **Hero Banner** featuring an expanded animated backdrop of the highlighted module's icon, and a **2×3 module grid**:
 - **Lessons** *(coming soon)* — Progressive keybr-style finger drills
-- **Practice** — Guided typing with live 60% virtual keyboard, Shift highlighting & finger-zone guides
+- **Practice** — Dual-mode exercise & typing game hub (`Endless` / `Ranked`)
 - **Evaluations** — Timed or word-count typing tests with live metrics
 - **Stats** — Overview trends, keyboard error heatmap, and recent session history
 - **Settings** — Curated themes, Visual Feedback tuning, Zen Typing, and default input preferences
-- **Exit** — Quit application
+- **Story Mode** *(coming soon)* — Generative AI interactive story module
+
+### 🎯 Practice Hub (Endless & Ranked Modes)
+A 3-column **Hero Banner** (description + synced `Endless | Ranked` toggle + **Top 5 High Scores** + live procedural preview animation) paired with a 6-slot exercise grid (3-column, responsive to 2-column):
+- **Key Burner** — Adaptive multi-line word stream with the live 60% virtual keyboard, Shift highlighting, and finger-zone guides.
+  - *Endless:* Chill heat-adaptive sandbox with Pause → Finish & Summary.
+  - *Ranked:* Same word stream & keyboard with heat locked ON, 100% performance-driven fires, 100 HP bar, difficulty stages (fire threshold + keystroke chip damage), escalating repeat-miss penalties, and `+5 HP` extinguish recovery reward.
+- **Falling Words** — Whole-word lock-on arcade game. *Ranked:* 5 lives, wave speed ramp, bottom danger line. *Endless:* relaxed pace, no lives lost.
+- **Falling Letters** — 3-column split-hand letter drop: left- and right-hand letters descend in their exact keyboard column positions while the center column displays vertically centered current + upcoming words and a mini 60% visual keyboard. *Ranked:* ramping speed + danger line. *Endless:* custom speed (`0.5x`–`2.0x`), no danger line.
+- **Combo Sprint** — Accuracy-streak multiplier challenge (`1x` → `4x MAX`). *Ranked:* `30s`/`60s` sprint. *Endless:* untimed flow mode.
+- *2 open slots reserved for future exercises.*
 
 ### ⌨ Evaluations (Typing Test)
 - **Time mode**: 15s / 30s / 60s countdown tests
@@ -28,13 +38,6 @@ The application launches directly to a keyboard-first, mouse-friendly hub:
 - Smooth scrolling text viewport with animated caret (`line`, `block`, or `underline`)
 - **Results** overlay with WPM, RAW, Accuracy, per-second WPM sparkline, top mistyped keys, and a one-click **Practice Weak Keys** action
 
-### 🎹 Practice Mode
-- Proportional 15-unit **60% ANSI virtual keyboard** (`Tab`, `Caps`, `LShift`, `RShift`, `F`/`J` homing bars)
-- **Target highlight** on the expected key plus opposite-`Shift` highlighting for capitals and shifted symbols
-- Toggleable **Finger-Zone Guides** with compact legend strip
-- Colorblind-friendly **Visual Feedback** options: Live Heat Borders, Heat Bars, Correct/Wrong release fades, Pulse on Miss, and Wrong-Key Shake
-- Independent engine from Evaluations — settings and progress stay separate
-
 ### 📊 Stats Dashboard
 - **Overview tab**: Total tests run, average & top WPM, average accuracy, and an interactive **WPM & Accuracy Trend Chart** with hover tooltips
 - **Heatmap tab**: Read-only virtual keyboard error heatmap highlighting high-error keys
@@ -47,7 +50,7 @@ The application launches directly to a keyboard-first, mouse-friendly hub:
 - **Global Preferences**: Zen Typing, Finger Zones, Default Input Mode, Punctuation, and Numbers
 
 ### ⏸ Contextual Pause Menus (ESC)
-Each module has its own streamlined pause menu with session-specific controls plus quick access to **Settings**, **Resume**, **Restart**, and **Main Menu**.
+Each module has its own streamlined pause menu with session-specific controls plus quick access to **Settings**, **Resume**, **Restart**, **Practice Hub** (where applicable), and **Main Menu**.
 
 ---
 
@@ -71,18 +74,30 @@ python main.py
 
 ## Controls
 
-### Home Menu
+### Main Menu
 | Key | Action |
 |-----|--------|
-| `↑` / `↓` (or `W` / `S`) | Navigate menu items |
-| `Enter` / `Space` / Click | Select / launch module |
+| `←` / `→` / `↑` / `↓` (or `WASD`) | Navigate the 2×3 module grid |
+| `↑` (from top row) / `Tab` / `ESC` | Focus top-left **Exit** button |
+| `Enter` / `Space` / Click | Launch highlighted module (or exit when on `Exit`) |
 
-### Evaluations & Practice Mode
+### Practice Hub
 | Key | Action |
 |-----|--------|
-| Type | Begin session |
-| `Space` | Confirm current word |
-| `Backspace` | Erase last character (disabled in Stop-on-Error mode) |
+| `←` / `→` / `↑` / `↓` (or `WASD`) | Highlight exercise card |
+| `↑` (from top row) | Focus top-left **← Menu** button |
+| `Enter` (1st press) / Click card | Arm the `Endless \| Ranked` mode toggle (pulsing border) |
+| `←` / `→` (when armed) or `Space` / `Tab` | Switch between **Endless** and **Ranked** |
+| `Enter` (2nd press) / Click armed card | Launch exercise in the chosen mode |
+| `ESC` / `Backspace` | Cancel mode select (or return to Main Menu) |
+
+### Evaluations & Typing Games
+| Key | Action |
+|-----|--------|
+| Type | Begin / play |
+| `Space` | Confirm word (Evaluations, Key Burner, Combo Sprint) |
+| `Backspace` | Erase / unlock (Evaluations, Falling Words) |
+| `[` / `]` | Adjust drop speed in **Falling Letters (Endless)** |
 | `Tab` | Restart immediately |
 | `ESC` | Toggle contextual pause menu |
 
@@ -107,7 +122,7 @@ python main.py
 | Key | Action |
 |-----|--------|
 | `←` / `→` / `Tab` / Click | Switch between Overview, Heatmap, and History tabs |
-| `ESC` / `Backspace` | Return to Home Menu |
+| `ESC` / `Backspace` | Return to Main Menu |
 
 ---
 
@@ -115,26 +130,33 @@ python main.py
 
 ```
 keysight_tutor/
-├── main.py             # Application hub, event loop, state machine
-├── engine.py           # TypingEngine — typing logic, metrics, pause/resume
-├── renderer.py         # Renderer — all screens, charts, overlays, settings UI
-├── model.py            # Data models: CharState, InputMode, TestCategory, AppScreenState, WordGenerator
-├── view.py             # KeyboardView — proportional 60% virtual keyboard & heatmap
-├── layout.py           # KEYBOARD_LAYOUT, finger zones & Shift key resolution
-├── theme.py            # Design tokens & curated themes (dark, nord, gruvbox, light)
-├── font_loader.py      # FontManager — JetBrains Mono loader + glyph utilities
-├── settings_manager.py # Settings persistence (settings.json)
-├── stats_manager.py    # Session log I/O + stats & chart aggregation
-├── session_logs.json   # Auto-created: persisted test result history
-├── settings.json       # Auto-created: persisted user preferences
-├── plan.md             # Implementation roadmap & upcoming milestones
-├── backlog.md          # Long-term feature backlog
-├── bugs.md             # Bug tracker
-└── README.md           # This file
+├── main.py               # Application hub, event loop, state machine
+├── engine.py             # TypingEngine — typing logic, metrics, pause/resume
+├── renderer.py           # Renderer — Main Menu, typing screens, charts, overlays, settings UI
+├── hub_ui.py             # Practice Hub — 3-col Hero, Top 5 scores, live previews, exercise grid
+├── practice_games.py     # KeyBurnerRankedState, FallingWordsGame, FallingLettersGame, ComboSprintGame
+├── model.py              # Data models: CharState, InputMode, TestCategory, AppScreenState, WordGenerator
+├── view.py               # KeyboardView — proportional 60% virtual keyboard & heatmap
+├── layout.py             # KEYBOARD_LAYOUT, finger zones & Shift key resolution
+├── theme.py              # Design tokens & curated themes (dark, nord, gruvbox, light)
+├── font_loader.py        # FontManager — JetBrains Mono loader + glyph utilities
+├── settings_manager.py   # Settings persistence (settings.json)
+├── stats_manager.py      # Session logs + Practice Top 5 score persistence
+├── session_logs.json     # Auto-created: persisted test result history
+├── practice_scores.json  # Auto-created: persisted Practice Top 5 scores per mode
+├── settings.json         # Auto-created: persisted user preferences
+├── plan.md               # Active roadmap, milestones & future backlog
+├── CHANGELOG.md          # Release & branch history
+├── bugs.md               # Bug tracker (BUG-###)
+└── README.md             # This file
 ```
 
 ---
 
-## Roadmap
+## Documentation System
 
-See [plan.md](plan.md) for active milestones (including Module Hub Pages with Practice exercises & typing games) and [backlog.md](backlog.md) for long-term ideas.
+KeySight keeps 4 focused, non-overlapping docs:
+- **[README.md](README.md)** — Current features, controls, and project structure
+- **[plan.md](plan.md)** — Active roadmap, completed milestones, and future feature branches
+- **[CHANGELOG.md](CHANGELOG.md)** — Release and branch history
+- **[bugs.md](bugs.md)** — Open and fixed bug tracker

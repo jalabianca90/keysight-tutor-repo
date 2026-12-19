@@ -18,6 +18,14 @@ Status legend: `[ ]` Open · `[~]` In Progress · `[x]` Fixed
 
 ## Fixed Bugs
 
+- [x] **BUG-008 — Duplicate `PRACTICE_FALLING_LETTERS` click block inside `MOUSEMOTION`** *(Fixed 2026-12-19)*
+  - **Where:** `main.py` (`MOUSEMOTION` handler)
+  - **Resolution:** Removed the misplaced duplicate click-handling branch so hovering over Falling Letters pause/gameover/speed controls no longer triggers click actions.
+
+- [x] **BUG-007 — Top-left `Exit` / `← Menu` buttons unreachable via keyboard** *(Fixed 2026-12-19)*
+  - **Where:** `main.py`, `renderer.py`, `hub_ui.py`
+  - **Resolution:** Added `-1` focus state on both Main Menu (`Exit`) and Practice Hub (`← Menu`), reachable via `↑` from the top row (or `Tab` / `Esc` on Main Menu), with visual focus indicators and `Enter`/`Space` activation.
+
 - [x] **BUG-006 — No keyboard input registers in Falling Words or Combo Streak Sprint** *(Fixed 2026-12-19)*
   - **Where:** `main.py` (`KEYDOWN` / `MOUSEBUTTONDOWN` event loop)
   - **Resolution:** Removed duplicate misplaced `MOUSEMOTION` branches inside `KEYDOWN` (and `MOUSEBUTTONDOWN`) that shadowed the `PRACTICE_FALLING_WORDS` and `PRACTICE_COMBO_SPRINT` keyboard handlers.

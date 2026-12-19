@@ -13,9 +13,44 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
-## [Unreleased] - 2026-12-18 (`NewUIdesign` — Milestone 3)
+## [Unreleased] - 2026-12-19 (`main-menu-tweaks`)
 
 ### Added
+- **Main Menu Hero & Animated Icon Backdrops:** Redesigned the Home Menu to match the Practice Hub with a compact top `KEYSIGHT` header, a Hero Banner featuring expanded animated geometric backdrops of the highlighted module's icon (plus `Exit`), and a 2-row × 3-column module grid.
+- **Story Mode Placeholder:** Added the 6th module card (`Story Mode`, `SOON`) reserving space for the upcoming generative AI interactive story module.
+- **Lean Documentation System:** Consolidated project tracking into 4 non-overlapping docs (`README.md`, `plan.md`, `CHANGELOG.md`, `bugs.md`).
+
+### Changed
+- **Top-Left Exit Button:** Moved `Exit` out of the module card list into the top-left corner of the Main Menu (matching Practice Hub's `← Menu`).
+
+### Fixed
+- **BUG-007:** Added keyboard focus navigation to the top-left `Exit` button on the Main Menu and `← Menu` button on the Practice Hub (`↑` from top row, `Tab`, or `Esc`).
+- **BUG-008:** Removed a misplaced duplicate `PRACTICE_FALLING_LETTERS` click-handling block inside `MOUSEMOTION` in `main.py`.
+
+### Removed
+- Retired redundant `backlog.md` and `dev_log.md` (remaining roadmap items folded into [`plan.md`](plan.md)).
+
+---
+
+## [0.3.0] - 2026-12-19 (`feat/practice-hub` → `main`)
+
+### Added
+- **Practice Module Hub (`hub_ui.py`):** 3-column Hero Banner (info + synced `Endless | Ranked` toggle + Top 5 High Scores + live procedural preview animations) over a responsive 2/3-column 6-slot exercise grid with two-step armed toggle flow and Key-Burner-style pulsing border.
+- **Top 5 Practice Score Persistence (`stats_manager.py` → `practice_scores.json`):** Per-exercise, per-mode Top 5 score tracking with automatic migration from legacy single-int scores.
+- **Key Burner (Endless & Ranked):** Renamed Free Practice to **Key Burner**. Layered **Ranked** directly onto `PRACTICE_MODE` (same word stream & keyboard) with heat locked ON, 100% performance-driven fires, 100 HP bar, difficulty stages (fire threshold + keystroke chip damage), escalating repeat-miss penalties, and `+5 HP` extinguish recovery reward.
+- **Falling Words (`practice_games.py`):** Dual-mode descending-word survival (Ranked: 5 lives, wave ramp, danger line; Endless: relaxed no-lives mode with Finish & Summary).
+- **Split-Hand Falling Letters (`practice_games.py`):** New 3-column exercise with left- and right-hand letter columns aligned to keyboard horizontal positions, vertically centered current + upcoming words, mini 60% visual keyboard, Ranked speed ramp + danger line, and Endless custom speed (`0.5x`–`2.0x`, `[` / `]` hotkeys).
+- **Combo Sprint (`practice_games.py`):** Dual-mode accuracy-streak multiplier challenge (Ranked: `30s`/`60s` sprint, `1x`–`4x MAX`; Endless: untimed flow mode with Finish pill & Summary).
+
+### Fixed
+- **BUG-006:** Fixed keyboard input not registering in Falling Words and Combo Streak Sprint by removing duplicate misplaced `MOUSEMOTION` blocks inside `KEYDOWN` and `MOUSEBUTTONDOWN`.
+
+---
+
+## [0.2.1] - 2026-12-18 (`NewUIdesign` — Milestones 3 & 4 → `main`)
+
+### Added
+- **Curated Theme Picker:** Added `dark`, `nord`, `gruvbox`, and `light` themes in `theme.py` with live glyph-cache refresh and light-mode keyboard/heatmap palettes.
 - **Tabbed Stats Dashboard:** Segmented `Overview` · `Heatmap` · `History` navigation controllable via mouse click or `←`/`→`/`Tab`.
 - **WPM & Accuracy Trend Chart:** Native Pygame line/area chart on the Overview tab plotting up to 20 chronological sessions with gridlines and interactive hover tooltips.
 - **Keyboard Error Heatmap:** Read-only mode on `KeyboardView` tinting keys from calm slate-green (`0 errors`) through amber to coral-red, with per-key error count labels and legend.
