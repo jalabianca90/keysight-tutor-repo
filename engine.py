@@ -36,10 +36,12 @@ class TypingEngine:
         self.live_wpm = 0.0
         self.live_raw = 0.0
         self.live_acc = 100.0
+        self.live_word_acc = 100.0
         self.last_metrics_calc_time = 0.0
         self.wpm_history = []
         self.last_wpm_sample_time = 0.0
         self.target_error_keys = None
+        self.heat_weights = {}
         self.consecutive_misses = 0
         
         self.is_paused = False
@@ -105,10 +107,12 @@ class TypingEngine:
         self.live_wpm = 0.0
         self.live_raw = 0.0
         self.live_acc = 100.0
+        self.live_word_acc = 100.0
         self.last_metrics_calc_time = 0.0
         self.wpm_history = []
         self.last_wpm_sample_time = 0.0
         self.consecutive_misses = 0
+        self.heat_weights = {}
 
     def update(self):
         """Update timer and calculate live metrics."""
@@ -157,10 +161,60 @@ class TypingEngine:
                 self.wpm_history.append(round(self.live_wpm, 1))
                 self.last_wpm_sample_time = now
 
-        # Auto-extend word list as user approaches the end (only in time mode)
-        if self.test_category == TestCategory.TIME and len(self.words) - self.current_word_idx < 15:
-            new_block = self.generator.generate_block(30, target_error_keys=self.target_error_keys)
+        # Auto-extend word list as user approaches the end (time & endless modes)
+        if self.test_category in (TestCategory.TIME, TestCategory.ENDLESS) and len(self.words) - self.current_word_idx < 15:
+            hw = self.heat_weights if self.test_category == TestCategory.ENDLESS else None
+            new_block = self.generator.generate_block(30, target_error_keys=self.target_error_keys, heat_weights=hw)
             self.words.extend(new_block)
+
+    def sync_heat_weights(self, session_heat):
+        """Update active key heat weights and smoothly adapt upcoming words in Endless mode.
+
+        Preserves the current word plus a 4-word read-ahead buffer so visible text
+        never jumps while typing, while injecting fire-targeted words right behind it.
+        """
+        if self.test_category != TestCategory.ENDLESS:
+            return
+        new_heat = {
+            k.lower(): round(float(v), 2)
+            for k, v in (session_heat or {}).items()
+            if len(k) == 1 and float(v) > 0.05
+        }
+        if new_heat == self.heat_weights:
+            return
+        self.heat_weights = new_heat
+        # Keep current word + 4 read-ahead words untouched; regenerate tail with updated severity weights
+        keep_until = min(len(self.words), self.current_word_idx + 5)
+        self.words = self.words[:keep_until]
+        self.words.extend(self.generator.generate_block(25, heat_weights=self.heat_weights))
+
+    def finish_now(self, log_result=True):
+        """Manually finish an active endless/practice session and compute final metrics."""
+        if self.state == GameState.FINISHED:
+            return
+        now = time.monotonic()
+        if self.is_paused and self.pause_start_time > 0.0:
+            paused_duration = now - self.pause_start_time
+            self.start_time += paused_duration
+            self.is_paused = False
+            self.pause_start_time = 0.0
+        if self.state == GameState.IDLE:
+            self.start_time = now
+        self.state = GameState.FINISHED
+        self.end_time = now
+        self._recalculate_metrics(final=True)
+        self.wpm_history.append(round(self.live_wpm, 1))
+        if log_result and not self.has_logged_result and self.total_keystrokes > 0:
+            time_taken = max(0.01, self.end_time - self.start_time)
+            save_test_result(
+                self.live_wpm,
+                self.live_acc,
+                time_taken,
+                self.error_map,
+                test_category=self.test_category,
+                target_val=self.current_word_idx,
+            )
+            self.has_logged_result = True
 
     def process_key(self, char_str):
         """Handle character keypress (regular character, space, backspace)."""
@@ -213,6 +267,7 @@ class TypingEngine:
             else:
                 word.chars[self.current_char_idx].state = CharState.INCORRECT
                 word.chars[self.current_char_idx].typed_char = key_char
+                word.had_error = True
                 self._record_error(expected, key_char)
                 self.consecutive_misses += 1
 
@@ -223,13 +278,25 @@ class TypingEngine:
                     self.current_char_idx += 1
                     word.typed_len = self.current_char_idx
         else:
-            # Typing beyond target word length (extra characters)
-            if self.input_mode != InputMode.MODE_A:
-                extra_char = SingleChar(key_char, state=CharState.EXTRA, typed_char=key_char)
-                word.chars.append(extra_char)
-                self.current_char_idx += 1
-                word.typed_len = len(word.chars)
-                self._record_error("[overflow]", key_char)
+            # At end of word (space boundary)
+            if self.input_mode == InputMode.MODE_B:
+                # Standard mode: plow through space directly into next word, marking space error
+                word.had_error = True
+                self._record_error(" ", key_char)
+                self.consecutive_misses += 1
+                if self.test_category == TestCategory.WORDS and self.current_word_idx >= self.word_count_target - 1:
+                    self.current_word_idx = self.word_count_target
+                    self.update()
+                    return
+                if self.current_word_idx + 1 < len(self.words):
+                    self.current_word_idx += 1
+                    self.current_char_idx = 0
+            elif self.input_mode == InputMode.MODE_C:
+                # Required Backspace: don't append extra overflow char after a completed word;
+                # wait for Space instead of forcing an extra backspace.
+                word.had_error = True
+                self._record_error(" ", key_char)
+                self.consecutive_misses += 1
 
     def _handle_space(self):
         word = self.words[self.current_word_idx]
@@ -304,6 +371,7 @@ class TypingEngine:
             self.live_wpm = 0.0
             self.live_raw = 0.0
             self.live_acc = 100.0
+            self.live_word_acc = 100.0
             return
 
         now = self.end_time if final else time.monotonic()
@@ -330,6 +398,18 @@ class TypingEngine:
             self.live_acc = (self.correct_keystrokes / self.total_keystrokes) * 100.0
         else:
             self.live_acc = 100.0
+
+        # Word Accuracy: pass/fail per completed word (any mishap fails the word permanently)
+        completed_words = self.words[:min(self.current_word_idx, len(self.words))]
+        if final and self.current_word_idx < len(self.words):
+            curr_w = self.words[self.current_word_idx]
+            if curr_w.typed_len >= len(curr_w.target_text):
+                completed_words = list(completed_words) + [curr_w]
+        if completed_words:
+            clean_words = sum(1 for w in completed_words if not w.had_error)
+            self.live_word_acc = (clean_words / len(completed_words)) * 100.0
+        else:
+            self.live_word_acc = 100.0
 
     @property
     def elapsed_seconds(self):

@@ -58,13 +58,18 @@ For broader long-term ideas see [`backlog.md`](backlog.md); for bugs see [`bugs.
 
 Instead of jumping straight into a single hardcoded activity when clicking a module from the Home Hub, each module gets its own **landing page / sub-hub** with selectable sections, modes, exercises, and games (following our Keyboard-First + Mouse-Friendly and Colorblind-Friendly principles):
 
-- [ ] **Shared Module Hub Framework:**
-  - Consistent header, breadcrumb/back navigation (`Esc` / top nav), and section cards/tabs.
-  - Module-specific Results screens tailored to the chosen activity.
-- [ ] **Practice Module Hub (`feat/practice-hub`):**
-  - **Free Practice:** Open typing with live virtual keyboard & finger-zone guides.
-  - **Targeted Exercises:** Weak-key drills (weighted from `session_logs.json`), bigram/trigram drills, punctuation & numbers drills, and custom word lists.
-  - **Typing Games:** Gamified mini-modes (e.g., word-drop / falling words, streak/combo challenges, speed sprints).
+- [x] **Shared Module Hub Framework (`hub_ui.py`):**
+  - Consistent header, `← Menu` back navigation (`Esc` / `Backspace`), responsive 2-column sectioned cards, keyboard + mouse hitboxes, and colorblind-friendly focus cues.
+- [x] **Practice Module Hub (`feat/practice-hub`):**
+  - **Free Practice (Endless):** Endless typing sandbox (`TestCategory.ENDLESS`) with live virtual keyboard, finger-zone guides, live heatmap, and Pause → Finish & Summary.
+  - **Weak-Key Drills:** Auto-weighted word sets focused on top mistyped keys from `session_logs.json` with a live `TARGET KEYS` chip.
+  - **Falling Words (`practice_games.py`):** Arcade word-drop survival with lock-on typing, 5 lives, wave speed ramp, score popups, and Game Over summary.
+  - **Combo Streak Sprint (`practice_games.py`):** Timed `30s`/`60s` accuracy-streak multiplier challenge (`1x` → `4x MAX`) with visual combo meter bar.
+  - *Review notes (2026-12-18):*
+    - **Bug logged (`BUG-006`):** No keys currently register in Falling Words or Combo Streak Sprint.
+    - **Weak-Key Drills reconsideration:** May be redundant/less accurate compared to Endless Free Practice's adaptive live-heat loop — consider removing or rethinking.
+    - **Future goal:** Design additional Practice exercises and game modes that match the usefulness and polish of Endless Free Practice.
+  - *Next expansions:* Bigram/trigram drills & custom word lists.
 - [ ] **Lessons Module Hub (`feat/lessons-mode`):**
   - **Structured Tracks:** Home Row, Top Row, Bottom Row, Shift & Capitalization, Numbers & Symbols.
   - **Adaptive Progression:** Keybr-style accuracy-gated unlocks with per-key mastery indicators.

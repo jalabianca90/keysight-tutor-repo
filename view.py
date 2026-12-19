@@ -167,21 +167,13 @@ class KeyboardView:
             return self._lerp_color((64, 92, 56), (176, 134, 34), ratio / 0.5)
         return self._lerp_color((176, 134, 34), (206, 66, 76), (ratio - 0.5) / 0.5)
 
-    def draw(self, area_x=None, area_y=None, area_w=None, area_h=None, heatmap_counts=None, miss_pulse=None):
+    def compute_deck_rect(self, area_x=None, area_y=None, area_w=None, area_h=None, is_heatmap=False, align="center"):
+        """Compute exact keyboard deck geometry without drawing."""
         sw, sh = self.screen.get_size()
         base_x = area_x if area_x is not None else int(sw * 0.08)
         base_y = area_y if area_y is not None else int(sh * 0.52)
         base_w = area_w if area_w is not None else int(sw * 0.84)
         base_h = area_h if area_h is not None else int(sh * 0.40)
-
-        is_heatmap = heatmap_counts is not None
-        if not is_heatmap:
-            self.update_states()
-
-        max_err = max(
-            (v for k, v in (heatmap_counts or {}).items() if len(k) == 1),
-            default=0,
-        )
 
         show_legend = is_heatmap or self.show_finger_zones or self.show_live_heatmap
         legend_reserve = 28 if show_legend else 0
@@ -197,13 +189,38 @@ class KeyboardView:
         board_w = key_unit_w * TOTAL_ROW_UNITS
         board_h = key_unit_h * num_rows
         origin_x = base_x + (base_w - board_w) / 2.0
-        origin_y = base_y + (usable_h - board_h) / 2.0
+        if align == "bottom":
+            origin_y = base_y + max(0.0, usable_h - board_h - 10)
+        elif align == "top":
+            origin_y = base_y + 10
+        else:
+            origin_y = base_y + (usable_h - board_h) / 2.0
 
         deck_rect = pygame.Rect(
             int(origin_x - 10),
             int(origin_y - 10),
             int(board_w + 20),
             int(board_h + 20),
+        )
+        return origin_x, origin_y, board_w, board_h, deck_rect, key_unit_w, key_unit_h, gap
+
+    def draw(self, area_x=None, area_y=None, area_w=None, area_h=None, heatmap_counts=None, miss_pulse=None, align="center"):
+        is_heatmap = heatmap_counts is not None
+        if not is_heatmap:
+            self.update_states()
+
+        max_err = max(
+            (v for k, v in (heatmap_counts or {}).items() if len(k) == 1),
+            default=0,
+        )
+
+        origin_x, origin_y, board_w, board_h, deck_rect, key_unit_w, key_unit_h, gap = self.compute_deck_rect(
+            area_x=area_x,
+            area_y=area_y,
+            area_w=area_w,
+            area_h=area_h,
+            is_heatmap=is_heatmap,
+            align=align,
         )
         pygame.draw.rect(self.screen, theme.SURFACE_PILL, deck_rect, border_radius=theme.RADIUS_MD)
         pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, deck_rect, width=1, border_radius=theme.RADIUS_MD)

@@ -7,6 +7,8 @@ from view import KeyboardView
 import settings_manager
 import stats_manager
 import theme
+import hub_ui
+from practice_games import FallingWordsGame, ComboSprintGame
 
 
 def reset_renderer_anims(renderer):
@@ -22,11 +24,8 @@ def _activate_home_item(idx, test_engine, practice_engine, renderer, keyboard_vi
     """Transition to the selected Home Hub destination. Returns (new_screen, keep_running)."""
     if idx == 0:  # Lessons
         return AppScreenState.LESSONS_MODE, True
-    elif idx == 1:  # Practice
-        practice_engine.reset(target_error_keys=[])
-        reset_renderer_anims(renderer)
-        keyboard_view.clear_states()
-        return AppScreenState.PRACTICE_MODE, True
+    elif idx == 1:  # Practice Hub
+        return AppScreenState.PRACTICE_HUB, True
     elif idx == 2:  # Evaluations
         test_engine.reset(target_error_keys=[])
         reset_renderer_anims(renderer)
@@ -75,6 +74,9 @@ def _apply_nav_click(action, value, engine, renderer, keyboard_view=None, settin
         if settings is not None:
             settings["finger_zones"] = keyboard_view.show_finger_zones
             settings_manager.save_settings(settings)
+    elif action == "finish_endless":
+        engine.finish_now(log_result=True)
+        return
     elif action == "heat" and keyboard_view is not None:
         keyboard_view.show_live_heatmap = not keyboard_view.show_live_heatmap
         if settings is not None:
@@ -257,10 +259,20 @@ def main():
     keyboard_view.flash_release_ms = settings.get("flash_release_ms", 280)
     keyboard_view.other_flash_release_ms = settings.get("other_flash_release_ms", 0)
 
+    # ── Practice Games ───────────────────────────────────────────────────────
+    falling_game = FallingWordsGame()
+    combo_game = ComboSprintGame(duration_sec=30)
+
     # ── Application State ─────────────────────────────────────────────────────
     app_screen = AppScreenState.HOME_MENU
     home_selected_idx = 0
     HOME_ITEMS = 6
+
+    practice_hub_spec = hub_ui.build_practice_hub_spec()
+    practice_hub_selected_idx = 0
+    hub_item_rects = []
+    hub_back_rect = None
+    game_gameover_selected_idx = 0
 
     pause_open = False
     pause_selected_idx = 0
@@ -279,6 +291,42 @@ def main():
     stats_cache = None
     stats_tab_idx = 0
     STATS_TABS = 3
+
+    def _get_history_weak_keys(limit=6):
+        summary = stats_manager.compute_stats_summary()
+        keys = [k.lower() for k, _ in summary.get("top_errors", []) if len(k) == 1 and k.isalpha()]
+        return keys[:limit]
+
+    def open_practice_hub():
+        nonlocal app_screen, practice_hub_spec, practice_hub_selected_idx, pause_open
+        pause_open = False
+        practice_hub_spec = hub_ui.build_practice_hub_spec(weak_keys=_get_history_weak_keys())
+        practice_hub_selected_idx = 0
+        app_screen = AppScreenState.PRACTICE_HUB
+
+    def launch_practice_item(item_id):
+        nonlocal app_screen, pause_open, game_gameover_selected_idx
+        pause_open = False
+        game_gameover_selected_idx = 0
+        if item_id == "free_practice":
+            practice_engine.test_category = TestCategory.ENDLESS
+            practice_engine.reset(target_error_keys=[])
+            reset_renderer_anims(renderer)
+            keyboard_view.clear_states()
+            app_screen = AppScreenState.PRACTICE_MODE
+        elif item_id == "weak_keys":
+            weak = _get_history_weak_keys() or ["q", "z", "x", "p", "b", "v"]
+            practice_engine.test_category = TestCategory.WORDS
+            practice_engine.reset(target_error_keys=weak)
+            reset_renderer_anims(renderer)
+            keyboard_view.clear_states()
+            app_screen = AppScreenState.PRACTICE_MODE
+        elif item_id == "falling_words":
+            falling_game.reset()
+            app_screen = AppScreenState.PRACTICE_FALLING_WORDS
+        elif item_id == "combo_sprint":
+            combo_game.reset()
+            app_screen = AppScreenState.PRACTICE_COMBO_SPRINT
 
     def open_stats():
         nonlocal app_screen, stats_cache, stats_tab_idx
@@ -319,6 +367,33 @@ def main():
                         if rect.collidepoint(mx, my):
                             home_selected_idx = idx
                             break
+                elif app_screen == AppScreenState.PRACTICE_HUB:
+                    for rect, idx, _ in hub_item_rects:
+                        if rect.collidepoint(mx, my):
+                            practice_hub_selected_idx = idx
+                            break
+                elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
+                    if pause_open:
+                        for rect, idx in falling_game.pause_item_rects:
+                            if rect.collidepoint(mx, my):
+                                pause_selected_idx = idx
+                                break
+                    elif falling_game.is_game_over:
+                        for i, (rect, _) in enumerate(falling_game.gameover_button_rects):
+                            if rect.collidepoint(mx, my):
+                                game_gameover_selected_idx = i
+                                break
+                elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
+                    if pause_open:
+                        for rect, idx in combo_game.pause_item_rects:
+                            if rect.collidepoint(mx, my):
+                                pause_selected_idx = idx
+                                break
+                    elif combo_game.is_finished:
+                        for i, (rect, _) in enumerate(combo_game.gameover_button_rects):
+                            if rect.collidepoint(mx, my):
+                                game_gameover_selected_idx = i
+                                break
                 elif app_screen == AppScreenState.SETTINGS_VIEW:
                     for rect, idx in renderer.settings_item_rects:
                         if rect.collidepoint(mx, my):
@@ -357,7 +432,9 @@ def main():
                     elif event.key in (pygame.K_DOWN, pygame.K_s):
                         home_selected_idx = (home_selected_idx + 1) % HOME_ITEMS
                     elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
-                        if home_selected_idx == 3:
+                        if home_selected_idx == 1:
+                            open_practice_hub()
+                        elif home_selected_idx == 3:
                             open_stats()
                         elif home_selected_idx == 4:
                             open_settings(from_pause=False)
@@ -365,6 +442,20 @@ def main():
                             app_screen, running = _activate_home_item(
                                 home_selected_idx, test_engine, practice_engine, renderer, keyboard_view
                             )
+
+                # ── PRACTICE HUB ──────────────────────────────────────────────
+                elif app_screen == AppScreenState.PRACTICE_HUB:
+                    hub_items = hub_ui.flatten_hub_items(practice_hub_spec)
+                    n_hub = len(hub_items)
+                    if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+                        app_screen = AppScreenState.HOME_MENU
+                    elif event.key in (pygame.K_UP, pygame.K_w):
+                        practice_hub_selected_idx = (practice_hub_selected_idx - 1) % n_hub
+                    elif event.key in (pygame.K_DOWN, pygame.K_s):
+                        practice_hub_selected_idx = (practice_hub_selected_idx + 1) % n_hub
+                    elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                        if 0 <= practice_hub_selected_idx < n_hub:
+                            launch_practice_item(hub_items[practice_hub_selected_idx]["id"])
 
                 # ── STATS VIEW ────────────────────────────────────────────────
                 elif app_screen == AppScreenState.STATS_VIEW:
@@ -376,6 +467,33 @@ def main():
                         stats_tab_idx = (stats_tab_idx + 1) % STATS_TABS
 
                 # ── SETTINGS VIEW ─────────────────────────────────────────────
+                elif app_screen == AppScreenState.PRACTICE_HUB:
+                    for rect, idx, _ in hub_item_rects:
+                        if rect.collidepoint(mx, my):
+                            practice_hub_selected_idx = idx
+                            break
+                elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
+                    if pause_open:
+                        for rect, idx in falling_game.pause_item_rects:
+                            if rect.collidepoint(mx, my):
+                                pause_selected_idx = idx
+                                break
+                    elif falling_game.is_game_over:
+                        for i, (rect, _) in enumerate(falling_game.gameover_button_rects):
+                            if rect.collidepoint(mx, my):
+                                game_gameover_selected_idx = i
+                                break
+                elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
+                    if pause_open:
+                        for rect, idx in combo_game.pause_item_rects:
+                            if rect.collidepoint(mx, my):
+                                pause_selected_idx = idx
+                                break
+                    elif combo_game.is_finished:
+                        for i, (rect, _) in enumerate(combo_game.gameover_button_rects):
+                            if rect.collidepoint(mx, my):
+                                game_gameover_selected_idx = i
+                                break
                 elif app_screen == AppScreenState.SETTINGS_VIEW:
                     if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
                         settings_manager.save_settings(settings)
@@ -594,11 +712,126 @@ def main():
                             if expected_char is not None:
                                 is_hit = (char == expected_char)
                                 keyboard_view.record_key_heat(expected_char, is_hit)
+                                practice_engine.sync_heat_weights(keyboard_view.session_heat)
                                 keyboard_view.set_key_state(char, 'correct' if is_hit else 'wrong')
                                 if not is_hit:
                                     renderer.trigger_error_shake()
                             else:
                                 keyboard_view.set_key_state(char, 'pressed')
+
+                # ── PRACTICE: FALLING WORDS GAME ──────────────────────────────
+                elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
+                    if event.key == pygame.K_ESCAPE:
+                        if falling_game.is_game_over:
+                            open_practice_hub()
+                        elif not pause_open:
+                            pause_open = True
+                            pause_selected_idx = 0
+                            falling_game.pause()
+                        else:
+                            pause_open = False
+                            falling_game.resume()
+                    elif pause_open:
+                        num_items = 5  # Resume, Restart, Settings, Practice Hub, Main Menu
+                        if event.key in (pygame.K_UP, pygame.K_w):
+                            pause_selected_idx = (pause_selected_idx - 1) % num_items
+                        elif event.key in (pygame.K_DOWN, pygame.K_s):
+                            pause_selected_idx = (pause_selected_idx + 1) % num_items
+                        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                            if pause_selected_idx == 0:
+                                pause_open = False
+                                falling_game.resume()
+                            elif pause_selected_idx == 1:
+                                pause_open = False
+                                falling_game.reset()
+                            elif pause_selected_idx == 2:
+                                open_settings(from_pause=True)
+                            elif pause_selected_idx == 3:
+                                open_practice_hub()
+                            elif pause_selected_idx == 4:
+                                pause_open = False
+                                app_screen = AppScreenState.HOME_MENU
+                    elif falling_game.is_game_over:
+                        if event.key == pygame.K_LEFT:
+                            game_gameover_selected_idx = (game_gameover_selected_idx - 1) % 3
+                        elif event.key == pygame.K_RIGHT:
+                            game_gameover_selected_idx = (game_gameover_selected_idx + 1) % 3
+                        elif event.key == pygame.K_TAB:
+                            falling_game.reset()
+                            game_gameover_selected_idx = 0
+                        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                            if game_gameover_selected_idx == 0:
+                                falling_game.reset()
+                                game_gameover_selected_idx = 0
+                            elif game_gameover_selected_idx == 1:
+                                open_practice_hub()
+                            elif game_gameover_selected_idx == 2:
+                                app_screen = AppScreenState.HOME_MENU
+                    else:
+                        if event.key == pygame.K_TAB:
+                            falling_game.reset()
+                        elif event.key == pygame.K_BACKSPACE:
+                            falling_game.process_key("backspace")
+                        elif event.unicode and len(event.unicode) == 1 and ord(event.unicode) >= 32:
+                            falling_game.process_key(event.unicode)
+
+                # ── PRACTICE: COMBO STREAK SPRINT ─────────────────────────────
+                elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
+                    if event.key == pygame.K_ESCAPE:
+                        if combo_game.is_finished:
+                            open_practice_hub()
+                        elif not pause_open:
+                            pause_open = True
+                            pause_selected_idx = 0
+                            combo_game.pause()
+                        else:
+                            pause_open = False
+                            combo_game.resume()
+                    elif pause_open:
+                        num_items = 5  # Resume, Restart, Settings, Practice Hub, Main Menu
+                        if event.key in (pygame.K_UP, pygame.K_w):
+                            pause_selected_idx = (pause_selected_idx - 1) % num_items
+                        elif event.key in (pygame.K_DOWN, pygame.K_s):
+                            pause_selected_idx = (pause_selected_idx + 1) % num_items
+                        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                            if pause_selected_idx == 0:
+                                pause_open = False
+                                combo_game.resume()
+                            elif pause_selected_idx == 1:
+                                pause_open = False
+                                combo_game.reset()
+                            elif pause_selected_idx == 2:
+                                open_settings(from_pause=True)
+                            elif pause_selected_idx == 3:
+                                open_practice_hub()
+                            elif pause_selected_idx == 4:
+                                pause_open = False
+                                app_screen = AppScreenState.HOME_MENU
+                    elif combo_game.is_finished:
+                        if event.key == pygame.K_LEFT:
+                            game_gameover_selected_idx = (game_gameover_selected_idx - 1) % 3
+                        elif event.key == pygame.K_RIGHT:
+                            game_gameover_selected_idx = (game_gameover_selected_idx + 1) % 3
+                        elif event.key == pygame.K_TAB:
+                            combo_game.reset()
+                            game_gameover_selected_idx = 0
+                        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                            if game_gameover_selected_idx == 0:
+                                combo_game.reset()
+                                game_gameover_selected_idx = 0
+                            elif game_gameover_selected_idx == 1:
+                                open_practice_hub()
+                            elif game_gameover_selected_idx == 2:
+                                app_screen = AppScreenState.HOME_MENU
+                    else:
+                        if event.key == pygame.K_TAB:
+                            combo_game.reset()
+                        elif event.key == pygame.K_SPACE:
+                            combo_game.process_key("space")
+                        elif event.key == pygame.K_BACKSPACE:
+                            combo_game.process_key("backspace")
+                        elif event.unicode and len(event.unicode) == 1 and ord(event.unicode) >= 32:
+                            combo_game.process_key(event.unicode)
 
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 mx, my = event.pos
@@ -607,7 +840,9 @@ def main():
                     for rect, idx in renderer.home_item_rects:
                         if rect.collidepoint(mx, my):
                             home_selected_idx = idx
-                            if idx == 3:
+                            if idx == 1:
+                                open_practice_hub()
+                            elif idx == 3:
                                 open_stats()
                             elif idx == 4:
                                 open_settings(from_pause=False)
@@ -616,6 +851,85 @@ def main():
                                     idx, test_engine, practice_engine, renderer, keyboard_view
                                 )
                             break
+
+                elif app_screen == AppScreenState.PRACTICE_HUB:
+                    if hub_back_rect and hub_back_rect.collidepoint(mx, my):
+                        app_screen = AppScreenState.HOME_MENU
+                    else:
+                        for rect, idx, item_id in hub_item_rects:
+                            if rect.collidepoint(mx, my):
+                                practice_hub_selected_idx = idx
+                                launch_practice_item(item_id)
+                                break
+
+                elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
+                    if pause_open:
+                        for rect, idx in falling_game.pause_item_rects:
+                            if rect.collidepoint(mx, my):
+                                pause_selected_idx = idx
+                                if idx == 0:
+                                    pause_open = False
+                                    falling_game.resume()
+                                elif idx == 1:
+                                    pause_open = False
+                                    falling_game.reset()
+                                elif idx == 2:
+                                    open_settings(from_pause=True)
+                                elif idx == 3:
+                                    open_practice_hub()
+                                elif idx == 4:
+                                    pause_open = False
+                                    app_screen = AppScreenState.HOME_MENU
+                                break
+                    elif falling_game.is_game_over:
+                        for rect, act in falling_game.gameover_button_rects:
+                            if rect.collidepoint(mx, my):
+                                if act == "restart":
+                                    falling_game.reset()
+                                    game_gameover_selected_idx = 0
+                                elif act == "hub":
+                                    open_practice_hub()
+                                elif act == "menu":
+                                    app_screen = AppScreenState.HOME_MENU
+                                break
+
+                elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
+                    if pause_open:
+                        for rect, idx in combo_game.pause_item_rects:
+                            if rect.collidepoint(mx, my):
+                                pause_selected_idx = idx
+                                if idx == 0:
+                                    pause_open = False
+                                    combo_game.resume()
+                                elif idx == 1:
+                                    pause_open = False
+                                    combo_game.reset()
+                                elif idx == 2:
+                                    open_settings(from_pause=True)
+                                elif idx == 3:
+                                    open_practice_hub()
+                                elif idx == 4:
+                                    pause_open = False
+                                    app_screen = AppScreenState.HOME_MENU
+                                break
+                    elif combo_game.is_finished:
+                        for rect, act in combo_game.gameover_button_rects:
+                            if rect.collidepoint(mx, my):
+                                if act == "restart":
+                                    combo_game.reset()
+                                    game_gameover_selected_idx = 0
+                                elif act == "hub":
+                                    open_practice_hub()
+                                elif act == "menu":
+                                    app_screen = AppScreenState.HOME_MENU
+                                break
+                    else:
+                        for rect, action, val in combo_game.nav_hitboxes:
+                            if rect.collidepoint(mx, my):
+                                if action == "duration" and combo_game.duration_sec != val:
+                                    combo_game.duration_sec = val
+                                    combo_game.reset()
+                                break
 
                 elif app_screen == AppScreenState.STATS_VIEW:
                     if renderer.stats_back_rect and renderer.stats_back_rect.collidepoint(mx, my):
@@ -626,6 +940,33 @@ def main():
                                 stats_tab_idx = t_idx
                                 break
 
+                elif app_screen == AppScreenState.PRACTICE_HUB:
+                    for rect, idx, _ in hub_item_rects:
+                        if rect.collidepoint(mx, my):
+                            practice_hub_selected_idx = idx
+                            break
+                elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
+                    if pause_open:
+                        for rect, idx in falling_game.pause_item_rects:
+                            if rect.collidepoint(mx, my):
+                                pause_selected_idx = idx
+                                break
+                    elif falling_game.is_game_over:
+                        for i, (rect, _) in enumerate(falling_game.gameover_button_rects):
+                            if rect.collidepoint(mx, my):
+                                game_gameover_selected_idx = i
+                                break
+                elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
+                    if pause_open:
+                        for rect, idx in combo_game.pause_item_rects:
+                            if rect.collidepoint(mx, my):
+                                pause_selected_idx = idx
+                                break
+                    elif combo_game.is_finished:
+                        for i, (rect, _) in enumerate(combo_game.gameover_button_rects):
+                            if rect.collidepoint(mx, my):
+                                game_gameover_selected_idx = i
+                                break
                 elif app_screen == AppScreenState.SETTINGS_VIEW:
                     if renderer.settings_back_rect and renderer.settings_back_rect.collidepoint(mx, my):
                         close_settings()
@@ -713,6 +1054,7 @@ def main():
                                             reverse=True,
                                         )[:5]
                                     ]
+                                    practice_engine.test_category = TestCategory.WORDS
                                     practice_engine.reset(target_error_keys=weak)
                                     reset_renderer_anims(renderer)
                                     keyboard_view.clear_states()
@@ -745,10 +1087,17 @@ def main():
                 'nums': active_engine.use_numbers,
                 'finger_zones': keyboard_view.show_finger_zones,
                 'live_heatmap': keyboard_view.show_live_heatmap,
+                'is_weak_drill': bool(getattr(active_engine, 'target_error_keys', None)),
             }
 
         # ── Engine Updates ────────────────────────────────────────────────────
-        if active_engine:
+        if app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
+            falling_game.update()
+            last_seen_finished = False
+        elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
+            combo_game.update()
+            last_seen_finished = False
+        elif active_engine:
             active_engine.update()
             is_fin = (active_engine.state == GameState.FINISHED)
             if is_fin and not last_seen_finished:
@@ -762,23 +1111,45 @@ def main():
             _update_practice_keyboard_target(practice_engine, keyboard_view)
 
         # ── Render ────────────────────────────────────────────────────────────
-        renderer.render(
-            engine=active_engine,
-            nav_options=nav_options,
-            app_screen=app_screen,
-            pause_open=pause_open,
-            pause_selected_idx=pause_selected_idx,
-            home_selected_idx=home_selected_idx,
-            keyboard_view=keyboard_view,
-            mouse_pos=mouse_pos,
-            settings=settings,
-            settings_selected_idx=settings_selected_idx,
-            settings_from_pause=settings_from_pause,
-            feedback_selected_idx=feedback_selected_idx,
-            results_selected_idx=results_selected_idx,
-            stats_cache=stats_cache,
-            stats_tab_idx=stats_tab_idx,
-        )
+        if app_screen == AppScreenState.PRACTICE_HUB:
+            hub_item_rects, hub_back_rect = hub_ui.draw_module_hub(
+                screen, renderer.font_mgr, practice_hub_spec,
+                practice_hub_selected_idx, mouse_pos=mouse_pos,
+            )
+        elif app_screen == AppScreenState.PRACTICE_FALLING_WORDS:
+            falling_game.draw(
+                screen, renderer.font_mgr,
+                pause_open=pause_open,
+                pause_selected_idx=pause_selected_idx,
+                gameover_selected_idx=game_gameover_selected_idx,
+                mouse_pos=mouse_pos,
+            )
+        elif app_screen == AppScreenState.PRACTICE_COMBO_SPRINT:
+            combo_game.draw(
+                screen, renderer.font_mgr,
+                pause_open=pause_open,
+                pause_selected_idx=pause_selected_idx,
+                gameover_selected_idx=game_gameover_selected_idx,
+                mouse_pos=mouse_pos,
+            )
+        else:
+            renderer.render(
+                engine=active_engine,
+                nav_options=nav_options,
+                app_screen=app_screen,
+                pause_open=pause_open,
+                pause_selected_idx=pause_selected_idx,
+                home_selected_idx=home_selected_idx,
+                keyboard_view=keyboard_view,
+                mouse_pos=mouse_pos,
+                settings=settings,
+                settings_selected_idx=settings_selected_idx,
+                settings_from_pause=settings_from_pause,
+                feedback_selected_idx=feedback_selected_idx,
+                results_selected_idx=results_selected_idx,
+                stats_cache=stats_cache,
+                stats_tab_idx=stats_tab_idx,
+            )
 
         pygame.display.flip()
         clock.tick(60)
@@ -855,7 +1226,8 @@ def _handle_practice_pause_keys(key, engine, renderer, keyboard_view,
     """Handle keyboard/click actions while the Practice Mode pause menu is open.
     Returns True if the user selected Settings.
     """
-    num_items = 5  # Word Count(0), Resume(1), Restart(2), Settings(3), Main Menu(4)
+    is_endless = (engine.test_category == TestCategory.ENDLESS)
+    num_items = 6  # Finish/WordCount(0), Resume(1), Restart(2), Settings(3), Practice Hub(4), Main Menu(5)
 
     if key in (pygame.K_UP, pygame.K_w):
         pause_selected_idx_ref[0] = (pause_selected_idx_ref[0] - 1) % num_items
@@ -866,12 +1238,17 @@ def _handle_practice_pause_keys(key, engine, renderer, keyboard_view,
         direction = 1 if key in (pygame.K_RIGHT, pygame.K_RETURN) else -1
 
         if idx == 0:
-            counts = [10, 25, 50, 100]
-            ci = counts.index(engine.word_count_target) if engine.word_count_target in counts else 0
-            engine.word_count_target = counts[(ci + direction) % len(counts)]
-            engine.reset()
-            reset_renderer_anims(renderer)
-            keyboard_view.clear_states()
+            if is_endless:
+                if key in (pygame.K_RETURN, pygame.K_SPACE):
+                    pause_open_ref[0] = False
+                    engine.finish_now(log_result=True)
+            else:
+                counts = [10, 25, 50, 100]
+                ci = counts.index(engine.word_count_target) if engine.word_count_target in counts else 0
+                engine.word_count_target = counts[(ci + direction) % len(counts)]
+                engine.reset()
+                reset_renderer_anims(renderer)
+                keyboard_view.clear_states()
         elif idx == 1:
             if key in (pygame.K_RETURN, pygame.K_SPACE):
                 pause_open_ref[0] = False
@@ -885,6 +1262,10 @@ def _handle_practice_pause_keys(key, engine, renderer, keyboard_view,
             if key in (pygame.K_RETURN, pygame.K_SPACE):
                 return True
         elif idx == 4:
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
+                pause_open_ref[0] = False
+                app_screen_ref[0] = AppScreenState.PRACTICE_HUB
+        elif idx == 5:
             if key in (pygame.K_RETURN, pygame.K_SPACE):
                 pause_open_ref[0] = False
                 app_screen_ref[0] = AppScreenState.HOME_MENU

@@ -751,9 +751,33 @@ class Renderer:
         test_w = min(self.max_test_width, sw - 96)
         test_area_left = (sw - test_w) // 2 + shake_x
 
+        kb_box = None
         if app_screen == AppScreenState.PRACTICE_MODE:
-            test_area_top = max(86, sh // 2 - self.viewport_height - 62)
+            metrics_top = 86
+            min_test_top = metrics_top + 78  # generous gap below top stats row
+            bottom_limit = sh - 44
+            group_gap = 12
+            kb_area_w = min(1040, sw - 64)
+            kb_area_x = (sw - kb_area_w) // 2
+            max_kb_h = max(180, bottom_limit - (min_test_top + self.viewport_height + group_gap))
+            if keyboard_view is not None:
+                _, _, _, _, deck_rect, _, _, _ = keyboard_view.compute_deck_rect(
+                    area_x=kb_area_x,
+                    area_y=0,
+                    area_w=kb_area_w,
+                    area_h=max_kb_h,
+                    align="top",
+                )
+                legend_h = 28 if (keyboard_view.show_finger_zones or keyboard_view.show_live_heatmap) else 0
+                combined_h = self.viewport_height + group_gap + deck_rect.height + legend_h
+                avail_h = max(0, bottom_limit - min_test_top)
+                test_area_top = max(min_test_top, min_test_top + (avail_h - combined_h) // 2)
+                kb_area_y = test_area_top + self.viewport_height + group_gap
+                kb_box = (kb_area_x, kb_area_y, kb_area_w, deck_rect.height + legend_h)
+            else:
+                test_area_top = min_test_top
         else:
+            metrics_top = None
             test_area_top = (sh - self.viewport_height) // 2 - 16
 
         # Calculate word layout (line wrapping)
@@ -821,9 +845,38 @@ class Renderer:
                     and word_obj is engine.words[engine.current_word_idx]
                 )
                 for c_idx, ch_data in enumerate(word_obj.chars):
-                    glyph_surf = self.get_cached_glyph(ch_data.char_val, ch_data.state)
+                    display_ch = ch_data.char_val
+                    if (
+                        engine is not None
+                        and engine.input_mode == InputMode.MODE_B
+                        and ch_data.state == CharState.INCORRECT
+                        and ch_data.typed_char
+                    ):
+                        display_ch = ch_data.typed_char
+                    glyph_surf = self.get_cached_glyph(display_ch, ch_data.state)
                     gw = glyph_surf.get_width()
                     self.screen.blit(glyph_surf, (word_x, line_y))
+
+                    # Heads-up cue for heated/problem keys in upcoming Practice Mode text (only when Heat is ON)
+                    if (
+                        app_screen == AppScreenState.PRACTICE_MODE
+                        and keyboard_view is not None
+                        and keyboard_view.show_live_heatmap
+                        and ch_data.state == CharState.PENDING
+                    ):
+                        ch_heat = keyboard_view.get_key_heat(ch_data.char_val)
+                        if ch_heat > 0.05:
+                            is_hot_ch = ch_heat >= 0.65
+                            bar_col = theme.ERROR_FG if is_hot_ch else theme.ACCENT_GOLD
+                            bar_h = 2 + (1 if ch_heat >= 0.45 else 0) + (1 if is_hot_ch else 0)
+                            bar_w = max(6, int(round((gw - 3) * (0.45 + 0.55 * min(1.0, ch_heat)))))
+                            bar_x = word_x + (gw - bar_w) // 2
+                            bar_y = line_y + self.font_mgr.cap_height + 11
+                            pygame.draw.rect(
+                                self.screen, bar_col,
+                                pygame.Rect(bar_x, bar_y, bar_w, bar_h),
+                                border_radius=1,
+                            )
 
                     # Strictly red breathing pulse drawn ON TOP of glyph
                     if miss_pulse is not None and is_curr_word and c_idx == engine.current_char_idx:
@@ -845,22 +898,24 @@ class Renderer:
         # Reset clip
         self.screen.set_clip(None)
 
-        # Live Metrics tucked neatly below the typing viewport
-        self._draw_timer_and_labels(engine, test_area_left, test_area_top + self.viewport_height + 24)
-
-        # Virtual keyboard for practice mode (generous sizing to fill lower canvas)
-        if app_screen == AppScreenState.PRACTICE_MODE and keyboard_view is not None:
-            kb_area_y = test_area_top + self.viewport_height + 92
-            kb_area_h = max(180, sh - kb_area_y - 46)
-            kb_area_w = min(1040, sw - 64)
-            kb_area_x = (sw - kb_area_w) // 2
-            keyboard_view.draw(
-                area_x=kb_area_x,
-                area_y=kb_area_y,
-                area_w=kb_area_w,
-                area_h=kb_area_h,
-                miss_pulse=miss_pulse,
+        # Live Metrics: above the word stream in Practice Mode, below in Evaluations
+        if app_screen == AppScreenState.PRACTICE_MODE:
+            self._draw_timer_and_labels(
+                engine, test_area_left, metrics_top,
+                max_w=test_w, keyboard_view=keyboard_view, now=now,
             )
+            if keyboard_view is not None and kb_box is not None:
+                kb_area_x, kb_area_y, kb_area_w, kb_area_h = kb_box
+                keyboard_view.draw(
+                    area_x=kb_area_x,
+                    area_y=kb_area_y,
+                    area_w=kb_area_w,
+                    area_h=kb_area_h,
+                    miss_pulse=miss_pulse,
+                    align="top",
+                )
+        else:
+            self._draw_timer_and_labels(engine, test_area_left, test_area_top + self.viewport_height + 24)
 
     def _draw_nav_strip(self, nav_options, app_screen, screen_w, top, mouse_pos=(0, 0), alpha=255):
         """Draw sleek clickable top pill bar with Zen auto-fade."""
@@ -875,9 +930,16 @@ class Renderer:
 
         # Group 0: Mode / Category
         if app_screen == AppScreenState.PRACTICE_MODE:
-            groups.append([("practice", True, None, None)])
-            wc_curr = nav_options.get('word_count', 25)
-            groups.append([(str(wc), wc == wc_curr, "word_count", wc) for wc in [10, 25, 50, 100]])
+            if cat == TestCategory.ENDLESS:
+                groups.append([
+                    ("free · endless", True, None, None),
+                    ("finish", False, "finish_endless", None),
+                ])
+            else:
+                tag = "weak keys" if nav_options.get('is_weak_drill', False) else "practice"
+                groups.append([(tag, True, None, None)])
+                wc_curr = nav_options.get('word_count', 25)
+                groups.append([(str(wc), wc == wc_curr, "word_count", wc) for wc in [10, 25, 50, 100]])
         else:
             groups.append([
                 ("time",  cat == TestCategory.TIME,  "category", TestCategory.TIME),
@@ -1257,7 +1319,8 @@ class Renderer:
 
     def _draw_practice_pause_menu(self, engine, nav_options, selected_idx, center_x, sw, sh):
         """Practice module contextual pause menu."""
-        card_w, card_h = 520, 318
+        is_endless = (engine is not None and engine.test_category == TestCategory.ENDLESS)
+        card_w, card_h = 520, 360
         card_x = center_x - card_w // 2
         card_y = sh // 2 - card_h // 2
 
@@ -1265,7 +1328,8 @@ class Renderer:
         pygame.draw.rect(self.screen, theme.SURFACE_OVERLAY, card_rect, border_radius=theme.RADIUS_LG)
         pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, card_rect, width=1, border_radius=theme.RADIUS_LG)
 
-        title_surf = self.font_mgr.font_label_bold.render("PRACTICE  —  PAUSED", True, theme.ACCENT_GOLD)
+        title_txt = "FREE PRACTICE  —  PAUSED" if is_endless else "PRACTICE  —  PAUSED"
+        title_surf = self.font_mgr.font_label_bold.render(title_txt, True, theme.ACCENT_GOLD)
         self.screen.blit(title_surf, title_surf.get_rect(center=(center_x, card_y + 28)))
         pygame.draw.line(
             self.screen, theme.BORDER_SUBTLE,
@@ -1273,17 +1337,22 @@ class Renderer:
             (card_x + card_w - 24, card_y + 48), 1
         )
 
-        wc_val = str(nav_options.get('word_count', 25)) if nav_options else "25"
+        if is_endless:
+            first_row = ("Finish & Summary", "", [])
+        else:
+            wc_val = str(nav_options.get('word_count', 25)) if nav_options else "25"
+            first_row = ("Word Count", wc_val, ["10", "25", "50", "100"])
 
         items = [
-            ("Word Count", wc_val, ["10", "25", "50", "100"]),
-            ("Resume",     "", []),
-            ("Restart",    "", []),
-            ("Settings",   "", []),
-            ("Main Menu",  "", []),
+            first_row,
+            ("Resume",       "", []),
+            ("Restart",      "", []),
+            ("Settings",     "", []),
+            ("Practice Hub", "", []),
+            ("Main Menu",    "", []),
         ]
 
-        self._draw_pause_rows(items, selected_idx, card_x, card_y + 60, card_w, item_h=44)
+        self._draw_pause_rows(items, selected_idx, card_x, card_y + 60, card_w, item_h=43)
 
         hint_surf = self.font_mgr.font_small.render(
             "↑/↓ navigate  ·  ←/→ or click to change  ·  esc resume", True, theme.TEXT_MUTED)
@@ -1456,10 +1525,110 @@ class Renderer:
                 rect = pygame.Rect(caret_x, round(caret_y + 8), 3, caret_h)
                 pygame.draw.rect(self.screen, theme.CARET_COLOR, rect, border_radius=1)
 
-    def _draw_timer_and_labels(self, engine, left, top):
-        """Draw live tabular metrics tucked neatly below the typing canvas."""
+    def _draw_flame_icon(self, cx, bottom_y, intensity, now):
+        """Draw a subtle, non-distracting 2-layer geometric flame scaled by intensity [0..1]."""
+        intensity = max(0.2, min(1.0, intensity))
+        sway = math.sin(now * 6.5) * (1.2 + intensity * 1.2)
+        breathe = 1.0 + math.sin(now * 9.0) * 0.06
+        h = (13.0 + intensity * 10.0) * breathe
+        w = 6.5 + intensity * 3.0
+
+        outer_col = theme.ERROR_FG if intensity >= 0.65 else theme.ACCENT_GOLD
+        inner_col = theme.ACCENT_GOLD_SOFT if intensity >= 0.65 else theme.TEXT_PRIMARY
+
+        outer_pts = [
+            (cx, bottom_y),
+            (cx - w, bottom_y - h * 0.36),
+            (cx - w * 0.55, bottom_y - h * 0.72),
+            (cx + sway, bottom_y - h),
+            (cx + w * 0.62, bottom_y - h * 0.68),
+            (cx + w, bottom_y - h * 0.34),
+        ]
+        pygame.draw.polygon(self.screen, outer_col, outer_pts)
+
+        ih = h * 0.54
+        iw = w * 0.48
+        inner_pts = [
+            (cx, bottom_y - 1),
+            (cx - iw, bottom_y - ih * 0.42),
+            (cx + sway * 0.5, bottom_y - ih),
+            (cx + iw, bottom_y - ih * 0.40),
+        ]
+        pygame.draw.polygon(self.screen, inner_col, inner_pts)
+
+    def _draw_fires_hud(self, right_edge, top, keyboard_view, now):
+        """Render active fire count, hottest key, mini heat bar, and dynamic flame in Endless mode."""
+        heat_map = getattr(keyboard_view, "session_heat", {}) if keyboard_view is not None else {}
+        fires = sorted(
+            [(k, v) for k, v in heat_map.items() if len(k) == 1 and v > 0.05],
+            key=lambda item: item[1],
+            reverse=True,
+        )
+
+        if not fires:
+            chip_w, chip_h = 188, 44
+            chip_rect = pygame.Rect(right_edge - chip_w, top + 2, chip_w, chip_h)
+            pygame.draw.rect(self.screen, theme.SURFACE_CARD, chip_rect, border_radius=8)
+            pygame.draw.rect(self.screen, theme.BORDER_SUBTLE, chip_rect, width=1, border_radius=8)
+            # Calm green dot + ALL CLEAR label
+            pygame.draw.circle(self.screen, theme.SUCCESS_FG, (chip_rect.x + 18, chip_rect.centery), 5)
+            t1 = self.font_mgr.font_nav_bold.render("ALL CLEAR", True, theme.SUCCESS_FG)
+            t2 = self.font_mgr.font_small.render("0 fires active", True, theme.TEXT_MUTED)
+            self.screen.blit(t1, (chip_rect.x + 32, chip_rect.y + 6))
+            self.screen.blit(t2, (chip_rect.x + 32, chip_rect.y + 24))
+            return
+
+        fire_count = len(fires)
+        worst_key, worst_heat = fires[0]
+        chip_w, chip_h = 264, 46
+        chip_rect = pygame.Rect(right_edge - chip_w, top + 1, chip_w, chip_h)
+        is_hot = worst_heat >= 0.65
+        border_col = theme.ERROR_FG if is_hot else theme.BORDER_ACCENT
+        pygame.draw.rect(self.screen, theme.SURFACE_CARD, chip_rect, border_radius=8)
+        pygame.draw.rect(self.screen, border_col, chip_rect, width=2 if is_hot else 1, border_radius=8)
+
+        # Subtle dynamic flame icon on left
+        self._draw_flame_icon(chip_rect.x + 22, chip_rect.bottom - 10, worst_heat, now)
+
+        # Middle: fire count
+        fire_word = "FIRE" if fire_count == 1 else "FIRES"
+        cnt_surf = self.font_mgr.font_nav_bold.render(
+            f"{fire_count} {fire_word}", True, theme.ERROR_FG if is_hot else theme.ACCENT_GOLD
+        )
+        sub_surf = self.font_mgr.font_small.render("put them out", True, theme.TEXT_MUTED)
+        self.screen.blit(cnt_surf, (chip_rect.x + 42, chip_rect.y + 6))
+        self.screen.blit(sub_surf, (chip_rect.x + 42, chip_rect.y + 25))
+
+        # Divider
+        div_x = chip_rect.x + 146
+        pygame.draw.line(self.screen, theme.BORDER_SUBTLE, (div_x, chip_rect.y + 8), (div_x, chip_rect.bottom - 8), 1)
+
+        # Right: hottest/worst key + mini heat bar
+        wk_lbl = self.font_mgr.font_small.render("WORST", True, theme.TEXT_MUTED)
+        wk_val = self.font_mgr.font_nav_bold.render(
+            f"{worst_key.upper()}  {int(round(worst_heat * 100))}%", True, theme.TEXT_PRIMARY
+        )
+        self.screen.blit(wk_lbl, (div_x + 12, chip_rect.y + 5))
+        self.screen.blit(wk_val, (div_x + 12, chip_rect.y + 19))
+
+        # Mini severity meter bar along bottom-right
+        bar_rect = pygame.Rect(div_x + 12, chip_rect.bottom - 8, chip_rect.right - (div_x + 24), 4)
+        pygame.draw.rect(self.screen, theme.SURFACE_KEYCAP, bar_rect, border_radius=2)
+        fill_w = max(4, int(round(bar_rect.width * min(1.0, worst_heat))))
+        pygame.draw.rect(
+            self.screen, border_col,
+            pygame.Rect(bar_rect.x, bar_rect.y, fill_w, bar_rect.height),
+            border_radius=2,
+        )
+
+    def _draw_timer_and_labels(self, engine, left, top, max_w=None, keyboard_view=None, now=0.0):
+        """Draw live tabular metrics (plus Fires HUD in Endless Free Practice)."""
         metrics = []
-        if engine.test_category == TestCategory.WORDS:
+        if engine.test_category == TestCategory.ENDLESS:
+            metrics.append((f"{engine.current_word_idx}", "WORDS (∞)", theme.ACCENT_GOLD))
+            el = int(engine.elapsed_seconds)
+            metrics.append((f"{el // 60}:{el % 60:02d}", "ELAPSED", theme.TEXT_SECONDARY))
+        elif engine.test_category == TestCategory.WORDS:
             curr_w = min(engine.current_word_idx, engine.word_count_target)
             metrics.append((f"{curr_w}/{engine.word_count_target}", "WORDS", theme.ACCENT_GOLD))
             metrics.append((f"{engine.elapsed_seconds:.1f}s", "ELAPSED", theme.TEXT_SECONDARY))
@@ -1469,6 +1638,8 @@ class Renderer:
         if engine.state == GameState.RUNNING:
             metrics.append((f"{int(round(engine.live_wpm))}", "WPM", theme.TEXT_PRIMARY))
             metrics.append((f"{int(round(engine.live_acc))}%", "ACC", theme.TEXT_SECONDARY))
+            w_acc = int(round(getattr(engine, "live_word_acc", 100.0)))
+            metrics.append((f"{w_acc}%", "W-ACC", theme.TEXT_SECONDARY))
 
         x = left
         for val_str, lbl_str, val_col in metrics:
@@ -1476,7 +1647,26 @@ class Renderer:
             self.screen.blit(val_surf, (x, top))
             lbl_surf = self.font_mgr.font_small.render(lbl_str, True, theme.TEXT_MUTED)
             self.screen.blit(lbl_surf, (x, top + val_surf.get_height() + 2))
-            x += max(val_surf.get_width(), lbl_surf.get_width()) + 44
+            x += max(val_surf.get_width(), lbl_surf.get_width()) + 36
+
+        # Endless Free Practice: right-aligned Fires HUD (hidden when Heat is toggled off)
+        if (
+            engine.test_category == TestCategory.ENDLESS
+            and max_w is not None
+            and keyboard_view is not None
+            and keyboard_view.show_live_heatmap
+        ):
+            self._draw_fires_hud(left + max_w, top, keyboard_view, now)
+        # Weak-Key Drills: show compact target-keys chip
+        elif getattr(engine, "target_error_keys", None):
+            keys_str = "  ".join(str(k).upper() for k in engine.target_error_keys[:6])
+            tag_surf = self.font_mgr.font_nav_bold.render(keys_str, True, theme.ACCENT_GOLD)
+            lbl_surf = self.font_mgr.font_small.render("TARGET KEYS", True, theme.TEXT_MUTED)
+            pill_r = pygame.Rect(x, top + 6, tag_surf.get_width() + 20, 28)
+            pygame.draw.rect(self.screen, theme.SURFACE_PILL_ACTIVE, pill_r, border_radius=6)
+            pygame.draw.rect(self.screen, theme.BORDER_ACCENT, pill_r, width=1, border_radius=6)
+            self.screen.blit(tag_surf, tag_surf.get_rect(center=pill_r.center))
+            self.screen.blit(lbl_surf, (x, pill_r.bottom + 6))
 
     # ─────────────────────────────────────────────────────────────────────────
     # RESULTS OVERLAY
@@ -1510,20 +1700,22 @@ class Renderer:
         title_surf = self.font_mgr.font_heading.render("RESULTS", True, theme.ACCENT_GOLD)
         self.screen.blit(title_surf, title_surf.get_rect(center=(center_x, y)))
 
-        # 4 clean metric tiles
+        # 5 clean metric tiles
         wpm_val = f"{int(round(engine.live_wpm))}"
         raw_val = f"{int(round(engine.live_raw))}"
         acc_val = f"{int(round(engine.live_acc))}%"
+        w_acc_val = f"{int(round(getattr(engine, 'live_word_acc', 100.0)))}%"
         time_val = f"{engine.elapsed_seconds:.1f}s"
 
         tiles = [
-            ("WPM",  wpm_val,  theme.ACCENT_GOLD),
-            ("RAW",  raw_val,  theme.TEXT_PRIMARY),
-            ("ACC",  acc_val,  theme.TEXT_PRIMARY),
-            ("TIME", time_val, theme.TEXT_SECONDARY),
+            ("WPM",   wpm_val,   theme.ACCENT_GOLD),
+            ("RAW",   raw_val,   theme.TEXT_PRIMARY),
+            ("ACC",   acc_val,   theme.TEXT_PRIMARY),
+            ("W-ACC", w_acc_val, theme.TEXT_SECONDARY),
+            ("TIME",  time_val,  theme.TEXT_SECONDARY),
         ]
-        tile_w, tile_h = 142, 72
-        tile_gap = 14
+        tile_w, tile_h = 112, 72
+        tile_gap = 12
         tiles_total_w = len(tiles) * tile_w + (len(tiles) - 1) * tile_gap
         tx = center_x - tiles_total_w // 2
         ty = card_y + 68

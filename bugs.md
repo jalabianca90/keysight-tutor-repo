@@ -9,7 +9,9 @@ Status legend: `[ ]` Open · `[~]` In Progress · `[x]` Fixed
 ## Open Bugs
 
 ### UI & Input
-*(No open UI & Input bugs right now.)*
+- [ ] **BUG-006 — No keyboard input registers in Falling Words or Combo Streak Sprint** *(Logged 2026-12-18)*
+  - **Where:** `main.py` / `practice_games.py` (`PRACTICE_FALLING_WORDS`, `PRACTICE_COMBO_SPRINT`)
+  - **Details:** Both games open and render, but keypresses are not registering during gameplay. To investigate and fix before merging `feat/practice-hub`.
 
 ### Performance & Data
 *(No open Performance & Data bugs right now.)*

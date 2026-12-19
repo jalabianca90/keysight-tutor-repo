@@ -14,11 +14,15 @@ class InputMode:
 class TestCategory:
     TIME = "time"
     WORDS = "words"
+    ENDLESS = "endless"
 
 class AppScreenState:
     HOME_MENU = "home_menu"
     TYPING_TEST = "typing_test"
+    PRACTICE_HUB = "practice_hub"
     PRACTICE_MODE = "practice_mode"
+    PRACTICE_FALLING_WORDS = "practice_falling_words"
+    PRACTICE_COMBO_SPRINT = "practice_combo_sprint"
     LESSONS_MODE = "lessons_mode"
     STATS_VIEW = "stats_view"
     SETTINGS_VIEW = "settings_view"
@@ -60,6 +64,7 @@ class WordData:
         self.target_text = target_text
         self.chars = [SingleChar(c) for c in target_text]
         self.typed_len = 0  # Number of characters typed in this word
+        self.had_error = False  # Pass/fail flag for Word Accuracy (never cleared on correction)
 
     @property
     def has_errors(self):
@@ -80,27 +85,53 @@ class WordGenerator:
         self.use_numbers = use_numbers
         self.last_word = ""
 
-    def generate_block(self, count=50, target_error_keys=None):
+    def generate_block(self, count=50, target_error_keys=None, heat_weights=None):
         words = []
-        if target_error_keys:
+        active_heat = {
+            str(k).lower(): float(v)
+            for k, v in (heat_weights or {}).items()
+            if len(str(k)) == 1 and float(v) > 0.05
+        }
+
+        if active_heat:
+            # Score every word by the severity of the heated keys it contains
+            scored = []
+            for w in TOP_200_WORDS:
+                score = 0.0
+                for ch in set(w.lower()):
+                    if ch in active_heat:
+                        # Severity exponent prioritizes hotter keys strongly
+                        score += (active_heat[ch] ** 1.5) * 10.0
+                if score > 0.0:
+                    scored.append((w, score))
+            hot_words = [w for w, _ in scored]
+            hot_weights = [s for _, s in scored]
+            base_pool = list(TOP_200_WORDS)
+        elif target_error_keys:
             target_keys_lower = [str(k).lower() for k in target_error_keys]
             focused_pool = [w for w in TOP_200_WORDS if any(c.lower() in target_keys_lower for c in w)]
             base_pool = focused_pool if focused_pool else list(TOP_200_WORDS)
+            hot_words, hot_weights = [], []
         else:
             base_pool = list(TOP_200_WORDS)
+            hot_words, hot_weights = [], []
 
         pool = list(base_pool)
         random.shuffle(pool)
-        
+
         while len(words) < count:
-            if not pool:
-                pool = list(base_pool)
-                random.shuffle(pool)
-            
-            w = pool.pop()
-            if w == self.last_word and len(base_pool) > 1:
-                continue
-                
+            if hot_words and random.random() < 0.78:
+                w = random.choices(hot_words, weights=hot_weights, k=1)[0]
+                if w == self.last_word and len(hot_words) > 1:
+                    continue
+            else:
+                if not pool:
+                    pool = list(base_pool)
+                    random.shuffle(pool)
+                w = pool.pop()
+                if w == self.last_word and len(base_pool) > 1:
+                    continue
+
             # Apply number toggle (~10% chance)
             if self.use_numbers and random.random() < 0.10:
                 w = str(random.randint(1, 9999))
@@ -112,8 +143,8 @@ class WordGenerator:
                 if random.random() < 0.10:
                     punct = random.choice(PUNCTUATION_SET)
                     w += punct
-                    
+
             self.last_word = w
             words.append(WordData(w))
-            
+
         return words
