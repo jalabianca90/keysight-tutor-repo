@@ -205,12 +205,17 @@ def _pygame_key_to_keycap(key):
     return name
 
 
-def _get_results_actions(engine):
+def _get_results_actions(engine, include_practice_hub=False):
     """Return ordered action ids currently shown on the Results modal."""
     has_weak = any(k != "[overflow]" for k in engine.error_map.keys()) if engine.error_map else False
+    actions = []
     if has_weak:
-        return ["weak_keys", "restart", "menu"]
-    return ["restart", "menu"]
+        actions.append("weak_keys")
+    actions.append("restart")
+    if include_practice_hub:
+        actions.append("practice_hub")
+    actions.append("menu")
+    return actions
 
 
 def _extract_weak_keys(engine):
@@ -742,7 +747,7 @@ def main():
                             practice_engine.resume()
 
                     elif practice_engine.state == GameState.FINISHED:
-                        actions = _get_results_actions(practice_engine)
+                        actions = _get_results_actions(practice_engine, include_practice_hub=True)
                         results_selected_idx = max(0, min(results_selected_idx, len(actions) - 1))
                         if event.key == pygame.K_LEFT:
                             results_selected_idx = (results_selected_idx - 1) % len(actions)
@@ -759,6 +764,8 @@ def main():
                             practice_engine.reset(target_error_keys=_extract_weak_keys(practice_engine))
                             reset_renderer_anims(renderer)
                             keyboard_view.clear_states()
+                        elif event.key == pygame.K_p:
+                            open_practice_hub()
                         elif event.key == pygame.K_m:
                             key_burner_ranked.active = False
                             app_screen = AppScreenState.HOME_MENU
@@ -775,6 +782,8 @@ def main():
                                 practice_engine.reset(target_error_keys=_extract_weak_keys(practice_engine))
                                 reset_renderer_anims(renderer)
                                 keyboard_view.clear_states()
+                            elif act == "practice_hub":
+                                open_practice_hub()
                             elif act == "menu":
                                 key_burner_ranked.active = False
                                 app_screen = AppScreenState.HOME_MENU
@@ -1313,6 +1322,8 @@ def main():
                                     reset_renderer_anims(renderer)
                                     keyboard_view.clear_states()
                                     app_screen = AppScreenState.PRACTICE_MODE
+                                elif action == "practice_hub":
+                                    open_practice_hub()
                                 elif action == "menu":
                                     key_burner_ranked.active = False
                                     app_screen = AppScreenState.HOME_MENU
@@ -1361,7 +1372,10 @@ def main():
             active_engine.update()
             is_fin = (active_engine.state == GameState.FINISHED)
             if is_fin and not last_seen_finished:
-                actions = _get_results_actions(active_engine)
+                actions = _get_results_actions(
+                    active_engine,
+                    include_practice_hub=(app_screen == AppScreenState.PRACTICE_MODE),
+                )
                 results_selected_idx = actions.index("restart") if "restart" in actions else 0
             last_seen_finished = is_fin
         else:

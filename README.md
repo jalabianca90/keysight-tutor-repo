@@ -142,6 +142,7 @@ keysight_tutor/
 ├── font_loader.py        # FontManager — JetBrains Mono loader + glyph utilities
 ├── settings_manager.py   # Settings persistence (settings.json)
 ├── stats_manager.py      # Session logs + Practice Top 5 score persistence
+├── design/               # Theme/layout mockups & experimental UI prototypes
 ├── session_logs.json     # Auto-created: persisted test result history
 ├── practice_scores.json  # Auto-created: persisted Practice Top 5 scores per mode
 ├── settings.json         # Auto-created: persisted user preferences

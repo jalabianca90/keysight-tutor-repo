@@ -1110,5 +1110,31 @@
             }
         },
         "timestamp": "2026-12-21 09:16:58"
+    },
+    {
+        "test_category": "endless",
+        "target_val": 4,
+        "duration_sec": 11.96,
+        "wpm": 16.05,
+        "accuracy": 55.17,
+        "errors": 9,
+        "error_map": {
+            "w": {
+                "g": 1,
+                "h": 1
+            },
+            "d": {
+                "s": 1,
+                "a": 1
+            },
+            "y": {
+                "h": 1,
+                "d": 1,
+                "f": 1,
+                "u": 1,
+                "n": 1
+            }
+        },
+        "timestamp": "2026-12-21 09:32:37"
     }
 ]

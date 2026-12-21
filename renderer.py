@@ -190,6 +190,7 @@ class Renderer:
                     engine, now, sw, sh, mouse_pos,
                     selected_idx=results_selected_idx,
                     key_burner_ranked=key_burner_ranked,
+                    app_screen=app_screen,
                 )
             else:
                 self._draw_footer_for_screen(
@@ -2062,8 +2063,8 @@ class Renderer:
     # RESULTS OVERLAY
     # ─────────────────────────────────────────────────────────────────────────
 
-    def _draw_results_overlay(self, engine, now, screen_w, screen_h, mouse_pos=(0, 0), selected_idx=0, key_burner_ranked=None):
-        """Render 200ms fade-in results overlay with clickable Restart / Menu actions."""
+    def _draw_results_overlay(self, engine, now, screen_w, screen_h, mouse_pos=(0, 0), selected_idx=0, key_burner_ranked=None, app_screen=None):
+        """Render 200ms fade-in results overlay with clickable Restart / Hub / Menu actions."""
         if self.results_start_time == 0.0:
             self.results_start_time = now
 
@@ -2078,8 +2079,9 @@ class Renderer:
             return
 
         is_ranked = bool(key_burner_ranked and key_burner_ranked.active)
+        is_practice = (app_screen == AppScreenState.PRACTICE_MODE)
         center_x = screen_w // 2
-        card_w, card_h = 680, (466 if is_ranked else 446)
+        card_w, card_h = (740 if is_practice else 680), (466 if is_ranked else 446)
         card_x = center_x - card_w // 2
         card_y = (screen_h - card_h) // 2
 
@@ -2188,19 +2190,21 @@ class Renderer:
 
         # Clickable & keyboard-navigable action buttons
         btn_y = card_y + card_h - 62
+        buttons = []
         if has_weak_keys:
-            buttons = [
-                ("Weak Keys [W]",   "weak_keys"),
-                ("Restart [Enter]", "restart"),
-                ("Main Menu [M]",   "menu"),
-            ]
-            btn_w, btn_h, btn_gap = 192, 38, 12
+            buttons.append(("Weak Keys [W]", "weak_keys"))
+        buttons.append(("Restart [Enter]", "restart"))
+        if is_practice:
+            buttons.append(("Practice Hub [P]", "practice_hub"))
+        buttons.append(("Main Menu [M]", "menu"))
+
+        btn_h = 38
+        if len(buttons) >= 4:
+            btn_w, btn_gap = 168, 10
+        elif len(buttons) == 3:
+            btn_w, btn_gap = 192, 12
         else:
-            buttons = [
-                ("Restart [Enter]", "restart"),
-                ("Main Menu [M]",   "menu"),
-            ]
-            btn_w, btn_h, btn_gap = 198, 38, 16
+            btn_w, btn_gap = 198, 16
 
         sel_idx = max(0, min(selected_idx, len(buttons) - 1))
         total_bw = len(buttons) * btn_w + (len(buttons) - 1) * btn_gap

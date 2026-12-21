@@ -9,9 +9,7 @@ Status legend: `[ ]` Open · `[~]` In Progress · `[x]` Fixed
 ## Open Bugs
 
 ### UI & Input
-- [ ] **BUG-009 — No option to return to Practice Hub from Key Burner Results modal** *(Logged 2026-12-21)*
-  - **Where:** `main.py` (`_get_results_actions`), `renderer.py` (`_draw_results_overlay`)
-  - **Details:** When finishing or overheating in the Key Burner exercise, the Results modal does not include a button/action to return directly to the Practice Hub.
+*(No open UI & Input bugs right now.)*
 
 ### Performance & Data
 *(No open Performance & Data bugs right now.)*
@@ -19,6 +17,10 @@ Status legend: `[ ]` Open · `[~]` In Progress · `[x]` Fixed
 ---
 
 ## Fixed Bugs
+
+- [x] **BUG-009 — No option to return to Practice Hub from Key Burner Results modal** *(Fixed 2026-12-21)*
+  - **Where:** `main.py` (`_get_results_actions`, `PRACTICE_MODE` finished key/click handlers), `renderer.py` (`_draw_results_overlay`)
+  - **Resolution:** Added a `Practice Hub [P]` button/action to the Results modal when shown from `PRACTICE_MODE` (both Endless and Ranked Key Burner), wired to `open_practice_hub()` for mouse click, `Enter` selection, and the `P` shortcut key.
 
 - [x] **BUG-008 — Duplicate `PRACTICE_FALLING_LETTERS` click block inside `MOUSEMOTION`** *(Fixed 2026-12-19)*
   - **Where:** `main.py` (`MOUSEMOTION` handler)
