@@ -20,6 +20,62 @@ def _lerp_color(c1, c2, t):
     )
 
 
+_HERO_SHADOW_CACHE = {}
+
+
+def draw_hero_panel(screen, rect, radius=None, bg_color=None):
+    """Draw the shared Hero Banner base surface (recessed panel, no bright outer border)."""
+    r = theme.RADIUS_LG if radius is None else radius
+    col = theme.SURFACE_CARD if bg_color is None else bg_color
+    pygame.draw.rect(screen, col, rect, border_radius=r)
+
+
+def draw_hero_inner_shadow(screen, rect, radius=None, depth=18):
+    """Overlay a cached inner shadow inside a rounded Hero Banner for a recessed look."""
+    if rect.w <= 4 or rect.h <= 4:
+        return
+    r = theme.RADIUS_LG if radius is None else radius
+    key = (rect.w, rect.h, r, depth, theme.CURRENT_THEME)
+    surf = _HERO_SHADOW_CACHE.get(key)
+    if surf is None:
+        if len(_HERO_SHADOW_CACHE) > 16:
+            _HERO_SHADOW_CACHE.clear()
+        surf = pygame.Surface((rect.w, rect.h), pygame.SRCALPHA)
+        base_rgb = (20, 22, 28) if theme.IS_LIGHT else (0, 0, 0)
+        max_alpha = 56 if theme.IS_LIGHT else 115
+
+        # Soft inward perimeter strokes (quadratic falloff)
+        for i in range(depth):
+            t = i / max(1, depth - 1)
+            alpha = int(max_alpha * ((1.0 - t) ** 2.0))
+            if alpha <= 0:
+                continue
+            inset_rect = pygame.Rect(i, i, rect.w - i * 2, rect.h - i * 2)
+            if inset_rect.w <= 2 or inset_rect.h <= 2:
+                break
+            ir = max(0, r - i)
+            pygame.draw.rect(surf, (*base_rgb, alpha), inset_rect, width=2, border_radius=ir)
+
+        # Slightly deeper top inner-edge cast shadow for a natural recessed panel feel
+        top_depth = max(1, int(depth * 1.15))
+        top_surf = pygame.Surface((rect.w, rect.h), pygame.SRCALPHA)
+        for y in range(min(top_depth, rect.h)):
+            t = y / max(1, top_depth - 1)
+            alpha = int((max_alpha * 0.45) * ((1.0 - t) ** 2.0))
+            if alpha > 0:
+                pygame.draw.line(top_surf, (*base_rgb, alpha), (0, y), (rect.w, y))
+        surf.blit(top_surf, (0, 0))
+
+        # Mask strictly to rounded rectangle silhouette so corners stay crisp
+        mask = pygame.Surface((rect.w, rect.h), pygame.SRCALPHA)
+        pygame.draw.rect(mask, (255, 255, 255, 255), mask.get_rect(), border_radius=r)
+        surf.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+
+        _HERO_SHADOW_CACHE[key] = surf
+
+    screen.blit(surf, rect.topleft)
+
+
 def draw_hub_icon(screen, icon_kind, cx, cy, color):
     """Draw a minimal geometric icon centered at (cx, cy) inside a card badge."""
     if icon_kind == "flame":
@@ -658,12 +714,8 @@ def draw_practice_hub(screen, font_mgr, spec, selected_idx, exercise_modes,
     hero_rect = pygame.Rect(container_x, content_top, container_w, hero_h)
 
     # ── TOP HALF: 3-COLUMN HERO PANEL ────────────────────────────────────────
-    pygame.draw.rect(screen, theme.SURFACE_CARD, hero_rect, border_radius=theme.RADIUS_LG)
-    pygame.draw.rect(
-        screen,
-        theme.BORDER_ACCENT if sel_playable else theme.BORDER_SUBTLE,
-        hero_rect, width=1, border_radius=theme.RADIUS_LG,
-    )
+    draw_hero_panel(screen, hero_rect)
+    draw_hero_inner_shadow(screen, hero_rect)
 
     pad = 18
     col_gap = 14

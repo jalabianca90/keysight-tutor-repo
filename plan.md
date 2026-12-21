@@ -8,6 +8,9 @@ For release history see [`CHANGELOG.md`](CHANGELOG.md); for bugs see [`bugs.md`]
 >
 > **Design Principle — Keyboard-First (+ Mouse-Friendly)**
 > The entire application should be navigable and usable **without lifting hands from the keyboard** (arrow keys, dedicated shortcut keys, `Enter`/`Space`/`Esc`). Always pair keyboard controls with clean mouse hover/click support.
+>
+> **Architecture Principle — Reusable Components (DRY & Uniform)**
+> Build pages, sections, and UI components (e.g., Hero Banners, module headers, cards, toggles, icons) as shared, reusable helpers rather than duplicating styling per screen. This keeps the codebase DRY, easier to maintain, and visually uniform across all pages.
 
 ---
 

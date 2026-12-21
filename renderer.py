@@ -6,6 +6,7 @@ from model import CharState, InputMode, TestCategory, AppScreenState
 from engine import GameState
 import stats_manager
 import theme
+from hub_ui import draw_hero_panel, draw_hero_inner_shadow
 
 
 def ease_out_cubic(u):
@@ -283,10 +284,14 @@ class Renderer:
         hero_rect = pygame.Rect(container_x, content_top, container_w, hero_h)
 
         # ── TOP HALF: HERO BANNER WITH ANIMATED ICON BACKDROP ────────────────
-        pygame.draw.rect(screen_dst := self.screen, theme.SURFACE_CARD, hero_rect, border_radius=theme.RADIUS_LG)
+        screen_dst = self.screen
+        draw_hero_panel(screen_dst, hero_rect)
 
         # Animated expanded icon layer clipped strictly to hero interior
         self._draw_home_hero_animation(hero_rect, hero_icon_kind, now_t)
+
+        # Shared recessed inner shadow layered over the backdrop
+        draw_hero_inner_shadow(screen_dst, hero_rect)
 
         # Subtle highlighted-module pill near bottom center of Hero
         cap_surf = self.font_mgr.font_small.render(
@@ -303,9 +308,6 @@ class Renderer:
         pygame.draw.rect(cap_bg, hero_border, cap_bg.get_rect(), width=1, border_radius=6)
         screen_dst.blit(cap_bg, cap_rect)
         screen_dst.blit(cap_surf, cap_surf.get_rect(center=cap_rect.center))
-
-        # Crisp Hero outer border drawn on top of clipped animation
-        pygame.draw.rect(screen_dst, hero_border, hero_rect, width=1, border_radius=theme.RADIUS_LG)
 
         # ── BOTTOM HALF: 2-ROW × 3-COLUMN MODULE GRID ────────────────────────
         grid_top = hero_rect.bottom + section_gap

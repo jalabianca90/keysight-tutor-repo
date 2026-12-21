@@ -9,7 +9,9 @@ Status legend: `[ ]` Open · `[~]` In Progress · `[x]` Fixed
 ## Open Bugs
 
 ### UI & Input
-*(No open UI & Input bugs right now.)*
+- [ ] **BUG-009 — No option to return to Practice Hub from Key Burner Results modal** *(Logged 2026-12-21)*
+  - **Where:** `main.py` (`_get_results_actions`), `renderer.py` (`_draw_results_overlay`)
+  - **Details:** When finishing or overheating in the Key Burner exercise, the Results modal does not include a button/action to return directly to the Practice Hub.
 
 ### Performance & Data
 *(No open Performance & Data bugs right now.)*
